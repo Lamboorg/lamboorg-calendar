@@ -131,7 +131,8 @@ fun Root(vm: AppViewModel, openRequest: MutableStateFlow<OpenRequest?>) {
             }
             BottomNav(tab) { tab = it }
         }
-        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 76.dp)) { data ->
+        // Messages show at the top, under the title bar, so they never cover the buttons below.
+        SnackbarHost(snackbar, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 48.dp)) { data ->
             Snackbar(data, containerColor = c.tooltipBg, contentColor = c.tooltipFg, actionColor = c.tooltipFg, shape = RoundedCornerShape(12.dp))
         }
     }
