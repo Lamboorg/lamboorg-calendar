@@ -95,28 +95,45 @@ class ProtonLogin(private val api: ProtonApi, private val sessions: SessionStore
             twoFactorPending = enabled != 0,
         )
         pending = p
-        return next(p)
+        return try { next(p) } catch (e: NeedsVerification) { e.step }
     }
 
-    /** After the verification page hands back a token, sign in again with it. */
+    /**
+     * After the verification page hands back a token: if the password step already passed,
+     * repeat only the request that asked for it; otherwise sign in again with it.
+     */
     suspend fun withVerification(token: String, type: String, username: String, password: String): Step {
         verification = token to type
-        return start(username, password)
+        val p = pending ?: return start(username, password)
+        return try { next(p) } catch (e: NeedsVerification) { e.step }
+    }
+
+    private class NeedsVerification(val step: Step.HumanVerification) : Exception()
+
+    /** Request with the new session; uses a pending verification token once, and turns 9001 into a verification step. */
+    private suspend fun authed(method: String, path: String, p: Pending, body: kotlinx.serialization.json.JsonElement? = null): ProtonApi.Raw {
+        val hv = verification?.let { (token, type) -> mapOf("x-pm-human-verification-token" to token, "x-pm-human-verification-token-type" to type) }.orEmpty()
+        verification = null
+        val r = api.raw(method, path, body = body, session = p.temp(), headers = hv)
+        humanVerification(r)?.let { throw NeedsVerification(it) }
+        return r
     }
 
     suspend fun submitTwoFactor(code: String): Step {
         val p = pending ?: throw ProtonException(0, 0, "Sign-in expired, start again")
-        val r = api.raw("POST", "/auth/v4/2fa", body = buildJsonObject { put("TwoFactorCode", code.filter { it.isDigit() }) }, session = p.temp())
+        val r = try {
+            authed("POST", "/auth/v4/2fa", p, buildJsonObject { put("TwoFactorCode", code.filter { it.isDigit() }) })
+        } catch (e: NeedsVerification) { return e.step }
         if (r.status !in 200..299 || (r.body.int("Code") ?: 1000) != 1000) {
             throw ProtonException(r.body.int("Code") ?: 0, r.status, (r.body.str("Error") ?: "Wrong code") + " [2fa, code ${r.body.int("Code")}, HTTP ${r.status}]")
         }
         p.twoFactorPending = false
-        return next(p)
+        return try { next(p) } catch (e: NeedsVerification) { e.step }
     }
 
     suspend fun submitMailboxPassword(mailboxPassword: String): Step {
         val p = pending ?: throw ProtonException(0, 0, "Sign-in expired, start again")
-        return finish(p, mailboxPassword)
+        return try { finish(p, mailboxPassword) } catch (e: NeedsVerification) { e.step }
     }
 
     private suspend fun next(p: Pending): Step = when {
@@ -126,14 +143,13 @@ class ProtonLogin(private val api: ProtonApi, private val sessions: SessionStore
     }
 
     private suspend fun finish(p: Pending, keyPasswordSource: String): Step {
-        val temp = p.temp()
-        val userRes = api.raw("GET", "/core/v4/users", session = temp)
+        val userRes = authed("GET", "/core/v4/users", p)
         ensureOk(userRes, "Couldn't load your account", "user")
         val user = userRes.body.obj("User")
         val keys = user?.arr("Keys").orEmpty()
         val primary = keys.firstOrNull { (it.int("Primary") ?: 0) == 1 } ?: keys.firstOrNull()
             ?: throw ProtonException(0, 0, "Your account has no keys yet. Sign in once on proton.me first.")
-        val saltsRes = api.raw("GET", "/core/v4/keys/salts", session = temp)
+        val saltsRes = authed("GET", "/core/v4/keys/salts", p)
         ensureOk(saltsRes, "Couldn't load key salts", "salts")
         val salt = saltsRes.body.arr("KeySalts").firstOrNull { it.str("ID") == primary.str("ID") }?.str("KeySalt")
         val keyPassword = if (salt.isNullOrEmpty()) keyPasswordSource else ProtonSrp.mailboxPassword(keyPasswordSource, salt)

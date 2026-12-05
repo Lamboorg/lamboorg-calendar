@@ -73,6 +73,7 @@ fun SettingsScreen(vm: AppViewModel) {
     val models by vm.voiceModel.collectAsStateWithLifecycle()
     var refresh by remember { mutableIntStateOf(0) } // re-read permission states after returning
     var addLink by remember { mutableStateOf(false) }
+    val phoneStatus by vm.g.phone.status.collectAsStateWithLifecycle()
 
     fun open(url: String) = runCatching {
         ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -135,7 +136,8 @@ fun SettingsScreen(vm: AppViewModel) {
         Card {
             SettingRow(
                 "Show events in the phone's calendar",
-                "Decrypted events are copied into Android's calendar so other apps and widgets see them. Read-only there; reminders still come from Lamboorg.",
+                "All visible calendars here (Proton, calendar links, on this phone) are copied into Android's calendar, so the phone's calendar app and widgets show them. Read-only there; reminders still come from Lamboorg." +
+                    (if (settings.mirrorToPhone) phoneStatus?.let { "\n$it" }.orEmpty() else ""),
                 trailing = {
                     LSwitch(settings.mirrorToPhone, { on ->
                         if (!on) vm.updateSettings { it.copy(mirrorToPhone = false) }

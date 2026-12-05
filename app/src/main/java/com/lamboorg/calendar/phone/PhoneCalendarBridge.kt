@@ -27,6 +27,9 @@ import java.util.TimeZone
  */
 class PhoneCalendarBridge(private val g: AppGraph) {
     private val lock = Mutex()
+    private val _status = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+    /** Short summary of the last mirror run, shown in Settings. */
+    val status: kotlinx.coroutines.flow.StateFlow<String?> = _status
     private val resolver get() = g.context.contentResolver
 
     fun hasPermission(): Boolean =
@@ -38,6 +41,9 @@ class PhoneCalendarBridge(private val g: AppGraph) {
         .appendQueryParameter(Calendars.ACCOUNT_NAME, ACCOUNT)
         .appendQueryParameter(Calendars.ACCOUNT_TYPE, CalendarContract.ACCOUNT_TYPE_LOCAL)
         .build()
+
+    @Volatile private var mirrored = 0
+    @Volatile private var failed = 0
 
     private data class PhoneCal(val id: Long, val appId: String, val name: String?, val color: Int)
 
@@ -57,7 +63,10 @@ class PhoneCalendarBridge(private val g: AppGraph) {
 
     suspend fun sync() = withContext(Dispatchers.IO) {
         lock.withLock {
-            if (!hasPermission()) return@withLock
+            if (!hasPermission()) { _status.value = "Calendar permission missing"; return@withLock }
+            mirrored = 0
+            failed = 0
+            // Every visible calendar is mirrored: Proton, calendar links and the on-phone one.
             val calendars = g.db.calendars().all().filter { it.visible }
             val phone = phoneCalendars().associateBy { it.appId }.toMutableMap()
 
@@ -103,6 +112,9 @@ class PhoneCalendarBridge(private val g: AppGraph) {
                 val pc = phone[cal.id] ?: continue
                 syncEvents(pc.id, events[cal.id].orEmpty())
             }
+            val time = java.time.LocalTime.now().withNano(0).withSecond(0)
+            _status.value = "$mirrored events in ${calendars.size} calendar${if (calendars.size == 1) "" else "s"}, updated $time" +
+                if (failed > 0) " · $failed couldn't be copied" else ""
         }
     }
 
@@ -145,8 +157,13 @@ class PhoneCalendarBridge(private val g: AppGraph) {
             if (sid !in keep) ops += ContentProviderOperation.newDelete(asSync(Uri.withAppendedPath(Events.CONTENT_URI, cur.first.toString()))).build()
         }
         for (chunk in ops.chunked(200)) {
-            runCatching { resolver.applyBatch(CalendarContract.AUTHORITY, ArrayList(chunk)) }
+            val ok = runCatching { resolver.applyBatch(CalendarContract.AUTHORITY, ArrayList(chunk)) }.isSuccess
+            if (!ok) {
+                // One bad event shouldn't block the rest: retry one by one.
+                for (op in chunk) if (runCatching { resolver.applyBatch(CalendarContract.AUTHORITY, arrayListOf(op)) }.isFailure) failed++
+            }
         }
+        mirrored += desired.size
     }
 
     private fun valuesFor(phoneCalId: Long, e: EventEntity, overrideIds: List<Long>): ContentValues = ContentValues().apply {
@@ -186,6 +203,7 @@ class PhoneCalendarBridge(private val g: AppGraph) {
             for (pc in phoneCalendars()) {
                 resolver.delete(asSync(Uri.withAppendedPath(Calendars.CONTENT_URI, pc.id.toString())), null, null)
             }
+            _status.value = null
         }
     }
 
