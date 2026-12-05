@@ -151,9 +151,12 @@ class ProtonLogin(private val api: ProtonApi, private val sessions: SessionStore
         val details = r.body.obj("Details") ?: return null
         val token = details.str("HumanVerificationToken") ?: return null
         val methods = (details["HumanVerificationMethods"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.content }.orEmpty().ifEmpty { listOf("captcha") }
-        val url = details.str("WebUrl")?.takeIf { it.startsWith("https://verify.proton.me") }
-            ?: "https://verify.proton.me/?methods=${methods.joinToString(",")}&token=$token"
-        return Step.HumanVerification(url, token, methods)
+        // Email code first when Proton allows it (no puzzle to fit on screen), and the compact
+        // "embed" layout Proton's own mobile apps use.
+        val ordered = methods.sortedBy { if (it == "email") 0 else 1 }
+        val url = "https://verify.proton.me/?methods=${ordered.joinToString(",")}&token=" +
+            java.net.URLEncoder.encode(token, "UTF-8") + "&embed=true"
+        return Step.HumanVerification(url, token, ordered)
     }
 
     private fun ensureOk(r: ProtonApi.Raw, what: String) {

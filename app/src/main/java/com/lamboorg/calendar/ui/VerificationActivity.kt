@@ -35,6 +35,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lamboorg.calendar.LamboorgApp
 import com.lamboorg.calendar.ui.components.IconBtn
+import com.lamboorg.calendar.ui.components.SoftButton
 import com.lamboorg.calendar.ui.theme.L
 import com.lamboorg.calendar.ui.theme.LamboorgTheme
 
@@ -65,11 +66,11 @@ class VerificationActivity : ComponentActivity() {
                             "Proton verification", color = c.text, fontWeight = FontWeight.SemiBold, fontSize = 16.sp,
                             modifier = Modifier.weight(1f),
                         )
-                        IconBtn(Icons.Rounded.ZoomOutMap, "Fit to screen", { web?.let { w -> while (w.zoomOut()) { } } })
+                        SoftButton("Shrink page", { web?.let { shrink(it) } }, icon = Icons.Rounded.ZoomOutMap)
                         IconBtn(Icons.Rounded.Refresh, "Reload", { web?.reload() })
                     }
                     Text(
-                        "Scroll or pinch to zoom if the puzzle doesn't fit.",
+                        "Puzzle cut off? Tap Shrink page, then pinch to zoom in on it.",
                         color = c.text3, fontSize = 12.sp, modifier = Modifier.padding(start = 16.dp, bottom = 4.dp),
                     )
                     AndroidView(
@@ -107,6 +108,12 @@ class VerificationActivity : ComponentActivity() {
         }
     }
 
+    /** Lays the page out like a desktop browser (wide) and zooms out until it fits the screen. */
+    private fun shrink(w: WebView) {
+        w.evaluateJavascript(SHRINK, null)
+        w.postDelayed({ while (w.zoomOut()) { } }, 400)
+    }
+
     override fun onDestroy() {
         web?.destroy()
         web = null
@@ -132,6 +139,17 @@ class VerificationActivity : ComponentActivity() {
 
         private fun isProtonHost(host: String?): Boolean =
             host != null && (host == "proton.me" || host.endsWith(".proton.me") || host == "protonmail.com" || host.endsWith(".protonmail.com"))
+
+        private const val SHRINK = """
+(function () {
+  var m = document.querySelector('meta[name=viewport]');
+  if (!m) { m = document.createElement('meta'); m.name = 'viewport'; document.head.appendChild(m); }
+  m.setAttribute('content', 'width=1100, initial-scale=0.3, minimum-scale=0.1, user-scalable=yes');
+  document.documentElement.style.overflow = 'auto';
+  document.body.style.overflow = 'auto';
+  document.body.style.minHeight = '100%';
+})();
+"""
 
         /** Forwards the page's result message (only from Proton origins) to the app. */
         private const val LISTENER = """
