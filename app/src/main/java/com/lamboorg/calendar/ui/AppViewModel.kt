@@ -104,6 +104,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     init {
         viewModelScope.launch {
             g.calendars.ensureLocalCalendar()
+            g.ics.refreshAll()
+            g.onDataChanged()
             if (g.sessions.get() != null) g.protonSync.syncNow()
         }
     }
@@ -175,8 +177,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         g.onDataChanged()
     }
 
+    fun addCalendarLink(name: String, url: String) = viewModelScope.launch {
+        runCatching { g.ics.add(name, url) }
+            .onSuccess { _messages.tryEmit("Added ${it.name}") }
+            .onFailure { _messages.tryEmit("Couldn't add the link: ${it.message}") }
+    }
+
+    fun removeCalendarLink(id: String) = viewModelScope.launch { g.ics.remove(id) }
+
     fun syncNow() = viewModelScope.launch {
-        if (g.sessions.get() == null) { _messages.tryEmit("Sign in to Proton in Settings to sync"); return@launch }
+        g.ics.refreshAll().onFailure { _messages.tryEmit(it.message ?: "Couldn't refresh calendar links") }
+        g.onDataChanged()
+        if (g.sessions.get() == null) return@launch
         g.protonSync.syncNow().onFailure { _messages.tryEmit("Sync failed: ${it.message}") }
         _session.value = g.sessions.get()
     }

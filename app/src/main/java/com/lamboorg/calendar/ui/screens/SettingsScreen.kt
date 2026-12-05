@@ -27,6 +27,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -71,6 +72,7 @@ fun SettingsScreen(vm: AppViewModel) {
     val update by vm.update.collectAsStateWithLifecycle()
     val models by vm.voiceModel.collectAsStateWithLifecycle()
     var refresh by remember { mutableIntStateOf(0) } // re-read permission states after returning
+    var addLink by remember { mutableStateOf(false) }
 
     fun open(url: String) = runCatching {
         ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -108,13 +110,23 @@ fun SettingsScreen(vm: AppViewModel) {
                         cal.name,
                         when {
                             cal.source == Source.LOCAL -> "On this phone only"
+                            cal.source == Source.ICS -> "Calendar link · read-only"
                             cal.writable -> "Proton · end-to-end encrypted"
                             else -> "Proton · read-only"
                         },
                         leading = { ColorDot(Color(cal.color), 12.dp) },
-                        trailing = { LSwitch(cal.visible, { vm.setCalendarVisible(cal.id, it) }) },
+                        trailing = {
+                            if (cal.source == Source.ICS) TextAction("Remove", { vm.removeCalendarLink(cal.id) }, color = c.danger)
+                            LSwitch(cal.visible, { vm.setCalendarVisible(cal.id, it) })
+                        },
                     )
                 }
+                Divider()
+                SettingRow(
+                    "Add calendar link",
+                    "Read-only, no sign-in. Works with Proton Calendar's share link or any iCal/ICS link.",
+                    onClick = { addLink = true },
+                )
             }
         }
 
@@ -282,4 +294,34 @@ fun SettingsScreen(vm: AppViewModel) {
         }
         Spacer(Modifier.height(24.dp))
     }
+
+    if (addLink) AddCalendarLinkDialog(onAdd = { name, url -> vm.addCalendarLink(name, url); addLink = false }, onDismiss = { addLink = false })
+}
+
+@Composable
+private fun AddCalendarLinkDialog(onAdd: (String, String) -> Unit, onDismiss: () -> Unit) {
+    val c = L.colors
+    var name by remember { mutableStateOf("") }
+    var url by remember { mutableStateOf("") }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = c.page,
+        title = { Text("Add calendar link") },
+        text = {
+            Column {
+                Text(
+                    "Proton Calendar on the web: Settings → Calendars → your calendar → Share → Share with anyone, pick Full view, create the link and paste it here.",
+                    color = c.text3, fontSize = 13.sp,
+                )
+                Text(
+                    "Read-only: you still create events in Proton. Proton decrypts the calendar when the link is opened, so keep the link private.",
+                    color = c.text3, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp),
+                )
+                com.lamboorg.calendar.ui.components.PlainField(name, { name = it }, "Name (e.g. Personal)")
+                com.lamboorg.calendar.ui.components.PlainField(url, { url = it }, "https://calendar.proton.me/api/calendar/v1/url/…")
+            }
+        },
+        confirmButton = { TextAction("Add", { if (url.isNotBlank()) onAdd(name, url) }) },
+        dismissButton = { TextAction("Cancel", onDismiss) },
+    )
 }

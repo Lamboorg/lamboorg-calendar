@@ -7,6 +7,8 @@ import androidx.room.PrimaryKey
 object Source {
     const val PROTON = "proton"
     const val LOCAL = "local"
+    /** Read-only calendar from an iCalendar link (e.g. a Proton share link). */
+    const val ICS = "ics"
 }
 
 object Pending {

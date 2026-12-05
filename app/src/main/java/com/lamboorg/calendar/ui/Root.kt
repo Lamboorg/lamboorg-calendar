@@ -120,7 +120,7 @@ fun Root(vm: AppViewModel, openRequest: MutableStateFlow<OpenRequest?>) {
                 Spacer(Modifier.width(8.dp))
                 Text("LAMBOORG", style = BrandStyle, color = c.text)
                 Spacer(Modifier.weight(1f))
-                if (session != null) SyncButton(sync.running, sync.error != null) { vm.syncNow() }
+                SyncButton(sync.running, session != null && sync.error != null) { vm.syncNow() }
             }
             Box(Modifier.weight(1f)) {
                 when (tab) {

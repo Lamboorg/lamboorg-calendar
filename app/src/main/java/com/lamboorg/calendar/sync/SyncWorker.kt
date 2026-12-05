@@ -19,6 +19,9 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
     override suspend fun doWork(): Result {
         val g = (applicationContext as LamboorgApp).graph
         runCatching { g.taskSync.syncNow() }
+        runCatching { g.ics.refreshAll() }
+        runCatching { g.reminders.reschedule() }
+        runCatching { if (g.prefs.current.mirrorToPhone) g.phone.sync() }
         val r = g.protonSync.syncNow()
         val err = r.exceptionOrNull()
         return when {

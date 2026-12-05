@@ -49,7 +49,7 @@ class ProtonLogin(private val api: ProtonApi, private val sessions: SessionStore
         var info = api.raw("POST", "/auth/v4/info", body = infoBody)
         if (info.body.int("Code") == 9001 && hv.isNotEmpty()) info = api.raw("POST", "/auth/v4/info", body = infoBody, headers = hv)
         humanVerification(info)?.let { return it }
-        ensureOk(info, "Couldn't start sign-in")
+        ensureOk(info, "Couldn't start sign-in", "info")
         val version = info.body.int("Version") ?: 4
         if (version < 3) throw ProtonException(0, info.status, "This account uses an old login format. Sign in once on proton.me, then try again.")
         val modulus = ProtonSrp.readModulus(info.body.str("Modulus") ?: throw ProtonException(0, info.status, "No modulus"))
@@ -71,10 +71,10 @@ class ProtonLogin(private val api: ProtonApi, private val sessions: SessionStore
         verification = null
         humanVerification(auth)?.let { return it }
         if (auth.body.int("Code") == 9001 || (hadToken && auth.body.int("Code") in setOf(12087, 12088, 9002))) {
-            throw ProtonException(9001, auth.status, "Proton didn't accept the verification. Tap Sign in to try again.")
+            throw ProtonException(9001, auth.status, "Proton didn't accept the verification [auth, code ${auth.body.int("Code")}, HTTP ${auth.status}, details ${if (auth.body.obj("Details") != null) "yes" else "no"}]")
         }
         if (auth.body.int("Code") == 8002) throw ProtonException(8002, auth.status, "Wrong email or password")
-        ensureOk(auth, "Sign-in failed")
+        ensureOk(auth, "Sign-in failed", "auth")
         val serverProof = auth.body.str("ServerProof")?.let { b64(it) }
         if (serverProof == null || !serverProof.contentEquals(proofs.expectedServerProof)) {
             throw ProtonException(0, auth.status, "Proton's server proof didn't match; sign-in stopped for safety")
@@ -108,7 +108,7 @@ class ProtonLogin(private val api: ProtonApi, private val sessions: SessionStore
         val p = pending ?: throw ProtonException(0, 0, "Sign-in expired, start again")
         val r = api.raw("POST", "/auth/v4/2fa", body = buildJsonObject { put("TwoFactorCode", code.filter { it.isDigit() }) }, session = p.temp())
         if (r.status !in 200..299 || (r.body.int("Code") ?: 1000) != 1000) {
-            throw ProtonException(r.body.int("Code") ?: 0, r.status, r.body.str("Error") ?: "Wrong code")
+            throw ProtonException(r.body.int("Code") ?: 0, r.status, (r.body.str("Error") ?: "Wrong code") + " [2fa, code ${r.body.int("Code")}, HTTP ${r.status}]")
         }
         p.twoFactorPending = false
         return next(p)
@@ -128,13 +128,13 @@ class ProtonLogin(private val api: ProtonApi, private val sessions: SessionStore
     private suspend fun finish(p: Pending, keyPasswordSource: String): Step {
         val temp = p.temp()
         val userRes = api.raw("GET", "/core/v4/users", session = temp)
-        ensureOk(userRes, "Couldn't load your account")
+        ensureOk(userRes, "Couldn't load your account", "user")
         val user = userRes.body.obj("User")
         val keys = user?.arr("Keys").orEmpty()
         val primary = keys.firstOrNull { (it.int("Primary") ?: 0) == 1 } ?: keys.firstOrNull()
             ?: throw ProtonException(0, 0, "Your account has no keys yet. Sign in once on proton.me first.")
         val saltsRes = api.raw("GET", "/core/v4/keys/salts", session = temp)
-        ensureOk(saltsRes, "Couldn't load key salts")
+        ensureOk(saltsRes, "Couldn't load key salts", "salts")
         val salt = saltsRes.body.arr("KeySalts").firstOrNull { it.str("ID") == primary.str("ID") }?.str("KeySalt")
         val keyPassword = if (salt.isNullOrEmpty()) keyPasswordSource else ProtonSrp.mailboxPassword(keyPasswordSource, salt)
         // Make sure it really unlocks the keys before saving anything.
@@ -167,10 +167,11 @@ class ProtonLogin(private val api: ProtonApi, private val sessions: SessionStore
         return Step.HumanVerification(url, token, ordered)
     }
 
-    private fun ensureOk(r: ProtonApi.Raw, what: String) {
+    /** Errors carry the step and Proton's code, so a screenshot is enough to debug. */
+    private fun ensureOk(r: ProtonApi.Raw, what: String, step: String) {
         val code = r.body.int("Code") ?: if (r.status in 200..299) 1000 else 0
         if (r.status !in 200..299 || (code != 1000 && code != 1001)) {
-            throw ProtonException(code, r.status, r.body.str("Error") ?: "$what (HTTP ${r.status})")
+            throw ProtonException(code, r.status, (r.body.str("Error") ?: what) + " [$step, code $code, HTTP ${r.status}]")
         }
     }
 

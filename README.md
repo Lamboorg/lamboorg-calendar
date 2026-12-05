@@ -9,6 +9,9 @@ Proton Calendar first, end-to-end encrypted, with reminders that actually fire o
   proton.me, so the password never leaves the phone. (Proton's browser sign-in for third-party
   apps only grants Drive access, so it can't be used for the calendar.) Events are decrypted on
   the phone; new and edited events are encrypted and signed on the phone before they go to Proton.
+- **Calendar links (no sign-in)**: add Proton Calendar's "Share with anyone" link, or any
+  iCal/ICS link, as a read-only calendar. You get the events, the phone calendar mirror and
+  Lamboorg reminders without signing in.
 - **Two-way sync**: local edits are pushed first, then the server is pulled. If both sides changed
   an event, the newer change wins; events are only removed locally once the server confirms it twice.
 - **Reminders without Google**: exact alarms scheduled on the phone (re-armed after reboot and clock

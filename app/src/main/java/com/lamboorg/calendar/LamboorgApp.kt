@@ -3,6 +3,7 @@ package com.lamboorg.calendar
 import android.app.Application
 import android.content.Context
 import com.lamboorg.calendar.calendar.CalendarRepository
+import com.lamboorg.calendar.calendar.IcsCalendars
 import com.lamboorg.calendar.data.Prefs
 import com.lamboorg.calendar.data.SecureStore
 import com.lamboorg.calendar.data.db.AppDatabase
@@ -47,6 +48,7 @@ class AppGraph(val context: Context) {
     val protonSync = ProtonSync(this)
     val updater = Updater(this)
     val taskSync = TaskSync(this)
+    val ics = IcsCalendars(this)
     val lan = LanSync(this)
 
     /** Call after any change to events or tasks: alarms, phone calendar, server. */
