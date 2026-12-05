@@ -55,8 +55,8 @@ class VerificationActivity : ComponentActivity() {
         val prefs = (application as LamboorgApp).graph.prefs
 
         setContent {
-            val settings by prefs.settings.collectAsStateWithLifecycle()
-            LamboorgTheme(settings.theme) {
+            val appSettings by prefs.settings.collectAsStateWithLifecycle()
+            LamboorgTheme(appSettings.theme) {
                 val c = L.colors
                 Column(Modifier.fillMaxSize().background(c.page).statusBarsPadding().navigationBarsPadding().imePadding()) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
