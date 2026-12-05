@@ -40,9 +40,11 @@ import java.time.temporal.TemporalAdjusters
 
 sealed interface SignInState {
     data object Idle : SignInState
-    data object Starting : SignInState
-    data class Waiting(val url: String) : SignInState
-    data class Failed(val message: String) : SignInState
+    data object Working : SignInState
+    data class HumanVerification(val url: String) : SignInState
+    data object TwoFactor : SignInState
+    data object MailboxPassword : SignInState
+    data class Failed(val message: String, val previous: SignInState = Idle) : SignInState
 }
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
@@ -108,31 +110,58 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- account -----------------------------------------------------------------
 
-    fun startSignIn(open: (String) -> Unit) {
+    private var loginUser = ""
+    private var loginPassword = ""
+
+    private fun runLogin(previous: SignInState, block: suspend () -> com.lamboorg.calendar.proton.ProtonLogin.Step) {
         signInJob?.cancel()
         signInJob = viewModelScope.launch {
-            _signIn.value = SignInState.Starting
+            _signIn.value = SignInState.Working
             try {
-                val fork = g.auth.start()
-                _signIn.value = SignInState.Waiting(fork.url)
-                open(fork.url)
-                val s = g.auth.await(fork)
-                _session.value = s
-                _signIn.value = SignInState.Idle
-                g.protonCalendar.clear()
-                _messages.tryEmit("Signed in${s.email?.let { " as $it" } ?: ""}. Syncing…")
-                g.protonSync.syncNow().onFailure { _messages.tryEmit("Sync failed: ${it.message}") }
+                when (val step = block()) {
+                    is com.lamboorg.calendar.proton.ProtonLogin.Step.HumanVerification -> _signIn.value = SignInState.HumanVerification(step.url)
+                    com.lamboorg.calendar.proton.ProtonLogin.Step.TwoFactor -> _signIn.value = SignInState.TwoFactor
+                    com.lamboorg.calendar.proton.ProtonLogin.Step.MailboxPassword -> _signIn.value = SignInState.MailboxPassword
+                    is com.lamboorg.calendar.proton.ProtonLogin.Step.Done -> {
+                        loginPassword = ""
+                        _session.value = step.session
+                        _signIn.value = SignInState.Idle
+                        g.protonCalendar.clear()
+                        _messages.tryEmit("Signed in${step.session.email?.let { " as $it" } ?: ""}. Syncing…")
+                        g.protonSync.syncNow().onFailure { _messages.tryEmit("Sync failed: ${it.message}") }
+                    }
+                }
             } catch (e: kotlinx.coroutines.CancellationException) {
-                _signIn.value = SignInState.Idle
+                throw e
             } catch (e: Exception) {
-                _signIn.value = SignInState.Failed(e.message ?: "Sign-in failed")
+                _signIn.value = SignInState.Failed(e.message ?: "Sign-in failed", previous)
             }
         }
     }
 
+    fun signIn(user: String, password: String) {
+        loginUser = user.trim()
+        loginPassword = password
+        g.login.reset()
+        runLogin(SignInState.Idle) { g.login.start(loginUser, loginPassword) }
+    }
+
+    fun submitVerification(token: String, type: String) =
+        runLogin(SignInState.Idle) { g.login.withVerification(token, type, loginUser, loginPassword) }
+
+    fun submitTwoFactor(code: String) = runLogin(SignInState.TwoFactor) { g.login.submitTwoFactor(code) }
+    fun submitMailboxPassword(pw: String) = runLogin(SignInState.MailboxPassword) { g.login.submitMailboxPassword(pw) }
+
     fun cancelSignIn() {
         signInJob?.cancel()
+        g.login.reset()
+        loginPassword = ""
         _signIn.value = SignInState.Idle
+    }
+
+    fun retryFromFailure() {
+        val s = _signIn.value
+        _signIn.value = if (s is SignInState.Failed) s.previous else SignInState.Idle
     }
 
     fun signOut() = viewModelScope.launch {
@@ -187,7 +216,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- voice -------------------------------------------------------------------
 
-    val speech = SpeechInput(app)
+    val speech = SpeechInput(app, systemBroken = { g.prefs.systemSpeechBroken }, markSystemBroken = { g.prefs.systemSpeechBroken = true })
     val listening: StateFlow<Listening> = speech.state
 
     private val _voiceModel = MutableStateFlow<Map<VoiceLang, Float?>>(emptyMap())
@@ -256,6 +285,32 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun installDownloaded(file: java.io.File, needPermission: () -> Unit) {
         if (g.updater.canInstall()) g.updater.install(file) else needPermission()
+    }
+
+    // ---- to-do sync ----------------------------------------------------------------
+
+    val taskSyncConfig = g.prefs.taskSync
+    val taskSyncState = g.taskSync.state
+    val lanPeers = g.lan.peers
+
+    fun updateTaskSync(block: (com.lamboorg.calendar.tasks.sync.TaskSyncConfig) -> com.lamboorg.calendar.tasks.sync.TaskSyncConfig) {
+        g.prefs.updateTaskSync(block)
+        g.lan.restart()
+    }
+
+    fun setSyncPassphrase(p: String) {
+        g.taskSync.setPassphrase(p)
+        g.lan.restart()
+        syncTasksNow()
+    }
+
+    fun setSyncSecret(secret: String) = g.taskSync.setSecret(secret)
+
+    fun syncTasksNow() = viewModelScope.launch {
+        if (!g.taskSync.hasPassphrase()) { _messages.tryEmit("Set a sync passphrase first"); return@launch }
+        g.taskSync.syncNow()
+            .onSuccess { _messages.tryEmit("To-dos synced") }
+            .onFailure { _messages.tryEmit("To-do sync: ${it.message}") }
     }
 
     fun toast(msg: String) { _messages.tryEmit(msg) }

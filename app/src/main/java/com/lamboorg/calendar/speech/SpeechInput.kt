@@ -29,13 +29,19 @@ sealed interface Listening {
     data class Active(val partial: String, val engine: String) : Listening
     data class Done(val text: String) : Listening
     data class Error(val message: String) : Listening
+    /** Offline voice is needed but its model isn't downloaded yet. */
+    data class NeedsModel(val lang: VoiceLang) : Listening
 }
 
 /**
  * Hold-to-talk speech input. Uses the phone's speech service when there is one;
  * otherwise (e.g. GrapheneOS without Google) runs Vosk fully offline.
  */
-class SpeechInput(private val context: Context) {
+class SpeechInput(
+    private val context: Context,
+    private val systemBroken: () -> Boolean = { false },
+    private val markSystemBroken: () -> Unit = {},
+) {
     private val _state = MutableStateFlow<Listening>(Listening.Idle)
     val state: StateFlow<Listening> = _state.asStateFlow()
 
@@ -45,13 +51,14 @@ class SpeechInput(private val context: Context) {
     private var voskModelLang: VoiceLang? = null
     private var lastPartial = ""
     private var stopRequested = false
+    private var currentLang = VoiceLang.EN
 
     fun systemAvailable(): Boolean = SpeechRecognizer.isRecognitionAvailable(context)
 
     fun usesOffline(engine: VoiceEngine): Boolean = when (engine) {
         VoiceEngine.OFFLINE -> true
         VoiceEngine.SYSTEM -> false
-        VoiceEngine.AUTO -> !systemAvailable()
+        VoiceEngine.AUTO -> !systemAvailable() || systemBroken()
     }
 
     fun reset() { _state.value = Listening.Idle }
@@ -60,6 +67,7 @@ class SpeechInput(private val context: Context) {
     fun start(lang: VoiceLang, engine: VoiceEngine) {
         stopRequested = false
         lastPartial = ""
+        currentLang = lang
         if (usesOffline(engine)) startVosk(lang) else startSystem(lang)
     }
 
@@ -105,8 +113,21 @@ class SpeechInput(private val context: Context) {
             override fun onBufferReceived(buffer: ByteArray?) {}
             override fun onEndOfSpeech() {}
             override fun onError(error: Int) {
-                _state.value = if (lastPartial.isNotBlank() && stopRequested) Listening.Done(lastPartial)
-                else Listening.Error(
+                if (lastPartial.isNotBlank() && stopRequested) { _state.value = Listening.Done(lastPartial); return }
+                val benign = error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT ||
+                    error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS
+                if (!benign) {
+                    // The phone's speech service is there but doesn't work (common on de-Googled phones):
+                    // switch to offline voice now and from now on.
+                    markSystemBroken()
+                    _state.value = when {
+                        !VoskModels.installed(context, currentLang) -> Listening.NeedsModel(currentLang)
+                        !stopRequested -> { startVosk(currentLang); return }
+                        else -> Listening.Error("Phone speech service failed, switched to offline voice. Hold again.")
+                    }
+                    return
+                }
+                _state.value = Listening.Error(
                     when (error) {
                         SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Didn't catch that"
                         SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Microphone permission needed"
@@ -144,7 +165,7 @@ class SpeechInput(private val context: Context) {
     private fun startVosk(lang: VoiceLang) {
         val dir = VoskModels.dir(context, lang)
         if (!VoskModels.installed(context, lang)) {
-            _state.value = Listening.Error("Download the offline ${lang.label} voice model in Settings first")
+            _state.value = Listening.NeedsModel(lang)
             return
         }
         try {

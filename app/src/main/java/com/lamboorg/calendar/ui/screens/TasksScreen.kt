@@ -142,6 +142,7 @@ fun TasksScreen(vm: AppViewModel, snackbar: SnackbarHostState) {
                 }
             }
             is Listening.Error -> { vm.toast(l.message); vm.speech.reset() }
+            is Listening.NeedsModel -> { askModel = l.lang; vm.speech.reset() }
             else -> {}
         }
     }

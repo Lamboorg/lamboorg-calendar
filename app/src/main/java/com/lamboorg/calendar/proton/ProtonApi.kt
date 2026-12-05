@@ -1,6 +1,5 @@
 package com.lamboorg.calendar.proton
 
-import com.lamboorg.calendar.BuildConfig
 import com.lamboorg.calendar.data.SecureStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -67,7 +66,11 @@ class SessionStore(private val secure: SecureStore) {
 
 /** Authenticated access to Proton's API with token refresh and back-off. */
 class ProtonApi(private val baseUrl: () -> String, private val sessions: SessionStore) {
-    val appVersion = "external-drive-lamboorgcalendar@${BuildConfig.VERSION_NAME.substringBefore('-')}"
+    /**
+     * Proton only lets the third-party "external-drive" client reach Drive, so the calendar
+     * signs in with SRP like other third-party Proton clients, which send "Other".
+     */
+    val appVersion = "Other"
     private val refreshLock = Mutex()
     private val jsonType = "application/json; charset=utf-8".toMediaType()
 
@@ -86,11 +89,19 @@ class ProtonApi(private val baseUrl: () -> String, private val sessions: Session
     class Raw(val status: Int, val body: JsonObject)
 
     /** Sends a request without any session (used by the sign-in flow). */
-    suspend fun raw(method: String, path: String, query: Map<String, Any?> = emptyMap(), body: JsonElement? = null, session: ProtonSession? = null): Raw =
+    suspend fun raw(
+        method: String,
+        path: String,
+        query: Map<String, Any?> = emptyMap(),
+        body: JsonElement? = null,
+        session: ProtonSession? = null,
+        headers: Map<String, String> = emptyMap(),
+    ): Raw =
         withContext(Dispatchers.IO) {
             val rb = Request.Builder().url(url(path, query))
                 .header("x-pm-appversion", appVersion)
                 .header("Accept", "application/vnd.protonmail.v1+json")
+            for ((k, v) in headers) rb.header(k, v)
             if (session != null) {
                 rb.header("x-pm-uid", session.uid)
                 rb.header("Authorization", "Bearer ${session.accessToken}")

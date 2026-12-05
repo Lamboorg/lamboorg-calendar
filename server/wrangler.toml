@@ -1,0 +1,7 @@
+name = "lamboorg-sync"
+main = "cloudflare-worker.js"
+compatibility_date = "2026-01-01"
+
+[[kv_namespaces]]
+binding = "LAMBOORG"
+id = "PUT-YOUR-KV-NAMESPACE-ID-HERE"

@@ -18,6 +18,7 @@ import java.util.concurrent.TimeUnit
 class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val g = (applicationContext as LamboorgApp).graph
+        runCatching { g.taskSync.syncNow() }
         val r = g.protonSync.syncNow()
         val err = r.exceptionOrNull()
         return when {

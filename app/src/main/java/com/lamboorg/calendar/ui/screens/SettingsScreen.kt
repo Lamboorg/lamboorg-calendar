@@ -88,30 +88,8 @@ fun SettingsScreen(vm: AppViewModel) {
         SectionTitle("Proton account")
         Card {
             val s = session
-            if (s == null) {
-                Column(Modifier.padding(16.dp)) {
-                    Text("Sign in to use your Proton Calendar here, end-to-end encrypted.", color = c.text2, fontSize = 14.sp)
-                    Text("You sign in on Proton's own page in your browser; this app never sees your password.", color = c.text3, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
-                    Spacer(Modifier.height(14.dp))
-                    when (val st = signIn) {
-                        is SignInState.Waiting -> {
-                            Text("Waiting for you to finish signing in in the browser…", color = c.text, fontSize = 14.sp)
-                            Spacer(Modifier.height(10.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                SoftButton("Open page again", { open(st.url) }, icon = Icons.Rounded.OpenInBrowser)
-                                SoftButton("Cancel", { vm.cancelSignIn() })
-                            }
-                        }
-                        SignInState.Starting -> Text("Starting…", color = c.text3)
-                        is SignInState.Failed -> {
-                            Text(st.message, color = c.danger, fontSize = 14.sp)
-                            Spacer(Modifier.height(10.dp))
-                            OledButton("Try again", { vm.startSignIn { open(it) } }, icon = Icons.Rounded.Lock)
-                        }
-                        SignInState.Idle -> OledButton("Sign in with Proton", { vm.startSignIn { open(it) } }, icon = Icons.Rounded.Lock, modifier = Modifier.fillMaxWidth())
-                    }
-                }
-            } else {
+            if (s == null) ProtonSignIn(vm, signIn)
+            else {
                 SettingRow(s.email ?: "Signed in", "Last sync: " + Fmt.ago(sync.lastSync) + (sync.error?.let { "\n$it" } ?: ""))
                 Divider()
                 Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -121,7 +99,6 @@ fun SettingsScreen(vm: AppViewModel) {
             }
         }
 
-        // ---- calendars
         if (calendars.isNotEmpty()) {
             SectionTitle("Calendars")
             Card {
@@ -200,7 +177,11 @@ fun SettingsScreen(vm: AppViewModel) {
             val systemOk = vm.speech.systemAvailable()
             SettingRow(
                 "Recognition",
-                if (systemOk) "This phone has a speech service. Offline uses Vosk on-device." else "No speech service on this phone, so offline Vosk is used.",
+                when {
+                    !systemOk -> "No speech service on this phone, so offline Vosk is used."
+                    vm.g.prefs.systemSpeechBroken -> "The phone's speech service failed before, so Auto uses offline Vosk."
+                    else -> "This phone has a speech service. Offline uses Vosk on-device."
+                },
                 trailing = {
                     Segmented(
                         listOf(VoiceEngine.AUTO to "Auto", VoiceEngine.SYSTEM to "Phone", VoiceEngine.OFFLINE to "Offline"),
@@ -246,12 +227,7 @@ fun SettingsScreen(vm: AppViewModel) {
 
         // ---- to-do sync (next)
         SectionTitle("To-do sync")
-        Card {
-            SettingRow(
-                "Sync to-dos between devices",
-                "Coming next: Proton Drive, Cloudflare, your own server or local network, end-to-end encrypted, with a merge that never overwrites.",
-            )
-        }
+        TaskSyncCard(vm)
 
         // ---- updates
         SectionTitle("Updates")

@@ -1,0 +1,78 @@
+package com.lamboorg.calendar
+
+import com.lamboorg.calendar.data.db.TaskEntity
+import com.lamboorg.calendar.tasks.sync.SyncCrypto
+import com.lamboorg.calendar.tasks.sync.TaskDoc
+import com.lamboorg.calendar.tasks.sync.TaskDto
+import com.lamboorg.calendar.tasks.sync.TaskMerge
+import com.lamboorg.calendar.tasks.sync.WrongPassphraseException
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class TaskSyncTest {
+    private fun t(uuid: String, title: String, updated: Long, done: Boolean = false, doneAt: Long = 0, deleted: Boolean = false) =
+        TaskEntity(uuid = uuid, title = title, createdAt = 1, updatedAt = updated, done = done, doneChangedAt = doneAt, deleted = deleted, deletedAt = if (deleted) updated else null)
+
+    @Test fun mergesWithoutLosingEdits() {
+        val now = 1_000_000L
+        // Phone renamed it at 20, laptop ticked it done at 30: both changes survive.
+        val phone = listOf(t("a", "Buy oat milk", 20), t("b", "Only on phone", 5))
+        val laptop = listOf(t("a", "Buy milk", 10, done = true, doneAt = 30), t("c", "Only on laptop", 7))
+        val r = TaskMerge.merge(phone, laptop, now)
+        val a = r.merged.single { it.uuid == "a" }
+        assertEquals("Buy oat milk", a.title)
+        assertTrue(a.done)
+        assertEquals(setOf("a", "b", "c"), r.merged.map { it.uuid }.toSet())
+        assertTrue(r.remoteNeedsUpdate)
+        assertEquals(setOf("a", "c"), r.localChanges.map { it.uuid }.toSet())
+    }
+
+    @Test fun newerDeleteWinsAndNewerEditResurrects() {
+        val now = 1_000_000L
+        val deleted = TaskMerge.merge(listOf(t("a", "x", 10)), listOf(t("a", "x", 20, deleted = true)), now).merged.single()
+        assertTrue(deleted.deleted)
+        val back = TaskMerge.merge(listOf(t("a", "x edited", 30)), listOf(t("a", "x", 20, deleted = true)), now).merged.single()
+        assertFalse(back.deleted)
+    }
+
+    @Test fun convergesOnTies() {
+        val a = t("a", "one", 10)
+        val b = t("a", "two", 10)
+        assertEquals(TaskMerge.mergeOne(a, b), TaskMerge.mergeOne(b, a))
+    }
+
+    @Test fun dropsOldTombstones() {
+        val now = TaskMerge.TOMBSTONE_TTL_MS * 3
+        val r = TaskMerge.merge(listOf(t("a", "x", 1, deleted = true)), emptyList(), now)
+        assertTrue(r.merged.isEmpty())
+    }
+
+    @Test fun nothingToDoWhenEqual() {
+        val list = listOf(t("a", "x", 10))
+        val r = TaskMerge.merge(list, list, 1_000_000L)
+        assertFalse(r.remoteNeedsUpdate)
+        assertTrue(r.localChanges.isEmpty())
+    }
+
+    @Test fun encryptsAndRejectsWrongPassphrase() {
+        val doc = TaskDoc(writtenBy = "dev", writtenAt = 5, tasks = listOf(TaskDto.of(t("a", "Zahnarzt 歯医者", 10))))
+        val h = SyncCrypto.Header(1000, ByteArray(16) { it.toByte() })
+        val key = SyncCrypto.deriveKey("correct horse battery", h)
+        val blob = SyncCrypto.encrypt(TaskDoc.encode(doc), key, h)
+        assertEquals(1000, SyncCrypto.header(blob).iterations)
+        assertEquals(doc, TaskDoc.decode(SyncCrypto.decrypt(blob, key)))
+        try {
+            SyncCrypto.decrypt(blob, SyncCrypto.deriveKey("wrong", h))
+            throw AssertionError("wrong passphrase accepted")
+        } catch (_: WrongPassphraseException) {
+        }
+        blob[blob.size - 1] = (blob[blob.size - 1] + 1).toByte()
+        try {
+            SyncCrypto.decrypt(blob, key)
+            throw AssertionError("tampering not detected")
+        } catch (_: WrongPassphraseException) {
+        }
+    }
+}

@@ -5,9 +5,10 @@ Proton Calendar first, end-to-end encrypted, with reminders that actually fire o
 
 ## Features
 
-- **Proton Calendar**: sign in through Proton's own page in your browser (same session-fork flow as
-  the official Proton Drive CLI). Events are decrypted on the phone; new and edited events are
-  encrypted and signed on the phone before they go to Proton.
+- **Proton Calendar**: sign in with your Proton email, password and 2FA code. It uses SRP like
+  proton.me, so the password never leaves the phone. (Proton's browser sign-in for third-party
+  apps only grants Drive access, so it can't be used for the calendar.) Events are decrypted on
+  the phone; new and edited events are encrypted and signed on the phone before they go to Proton.
 - **Two-way sync**: local edits are pushed first, then the server is pulled. If both sides changed
   an event, the newer change wins; events are only removed locally once the server confirms it twice.
 - **Reminders without Google**: exact alarms scheduled on the phone (re-armed after reboot and clock
@@ -18,6 +19,11 @@ Proton Calendar first, end-to-end encrypted, with reminders that actually fire o
   "call mom tomorrow at 5pm" or 「明日の午後3時に歯医者」: the day and time are pulled out and a
   reminder is set. Uses the phone's speech service if there is one, otherwise offline Vosk models
   (40–48 MB, downloaded on first use). English and Japanese.
+- **To-do sync** between devices, end-to-end encrypted with your sync passphrase: WebDAV
+  (Nextcloud etc.), a tiny server you run yourself or on Cloudflare (`server/`), a file from
+  Android's file picker (Syncthing folder etc.), and directly with other Lamboorg devices on the
+  same Wi-Fi. Changes are merged by task UUID, done state and timestamps, never overwritten.
+  Format: [docs/SYNC_FORMAT.md](docs/SYNC_FORMAT.md).
 - **Self-updating**: checks GitHub releases, downloads and installs new versions (Android asks you
   to confirm the first time).
 
@@ -26,7 +32,8 @@ Proton Calendar first, end-to-end encrypted, with reminders that actually fire o
 With [Obtainium](https://github.com/ImranR98/Obtainium): add `https://github.com/Lamboorg/lamboorg-calendar`.
 Or download the APK from [Releases](https://github.com/Lamboorg/lamboorg-calendar/releases).
 
-First run: **Settings → Sign in with Proton**, finish signing in in the browser, come back.
+First run: **Settings → Proton account**, sign in. For to-do sync: **Settings → To-do sync**, set a
+passphrase (same on every device) and pick how to sync.
 
 ## Building
 
@@ -67,6 +74,5 @@ tools/pgp-interop/  openpgp.js test vectors and verifier
 
 ## Next
 
-- To-do sync between devices (Proton Drive, Cloudflare, your own server, local network),
-  end-to-end encrypted, merging by task UUID, done state and timestamps.
+- Native Proton Drive as a to-do sync target.
 - Linux app that syncs with this one.

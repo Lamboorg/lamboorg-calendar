@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Plain http is needed for to-do sync with devices and servers on your own network.
+     The app refuses http for anything outside private/LAN addresses (see Backends.kt);
+     Proton and GitHub are always https. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>
