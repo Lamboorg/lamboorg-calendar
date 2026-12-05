@@ -30,7 +30,7 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LocationOn
-import androidx.compose.material.icons.rounded.Notes
+import androidx.compose.material.icons.automirrored.rounded.Notes
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.Schedule
@@ -126,7 +126,7 @@ fun EventDetailSheet(vm: AppViewModel, inst: EventInstance, onDismiss: () -> Uni
                 Icons.Rounded.Notifications,
                 if (rem.isNullOrEmpty()) "No reminders" else rem.joinToString(", ") { Fmt.reminderLabel(it, e.allDay) } + if (e.reminders == null) " (calendar default)" else "",
             )
-            if (e.description.isNotBlank()) DetailRow(Icons.Rounded.Notes, e.description)
+            if (e.description.isNotBlank()) DetailRow(Icons.AutoMirrored.Rounded.Notes, e.description)
             Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 ColorDot(Color(cal?.color ?: inst.color))
                 Spacer(Modifier.width(10.dp))
@@ -326,7 +326,7 @@ fun EventEditor(vm: AppViewModel, req: EditorRequest, onDismiss: () -> Unit) {
                 }
 
                 PlainField(st.location, { st.location = it }, "Location", leadingIcon = Icons.Rounded.LocationOn, modifier = Modifier.padding(top = 16.dp))
-                PlainField(st.notes, { st.notes = it }, "Notes", singleLine = false, leadingIcon = Icons.Rounded.Notes)
+                PlainField(st.notes, { st.notes = it }, "Notes", singleLine = false, leadingIcon = Icons.AutoMirrored.Rounded.Notes)
                 if (cal?.source == Source.PROTON) {
                     Text(
                         "Encrypted on this phone before it's sent to Proton.",

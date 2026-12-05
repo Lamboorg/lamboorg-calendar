@@ -194,7 +194,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Download progress per offline model (null = not downloading). */
     val voiceModel: StateFlow<Map<VoiceLang, Float?>> = _voiceModel.asStateFlow()
 
-    fun voiceModelInstalled(lang: VoiceLang) = VoskModels.installed(getApplication(), lang)
+    fun voiceModelInstalled(lang: VoiceLang) = VoskModels.installed(getApplication<Application>(), lang)
     fun needsModel(): Boolean = speech.usesOffline(settings.value.voiceEngine) && !voiceModelInstalled(settings.value.voiceLang)
 
     fun startListening() = speech.start(settings.value.voiceLang, settings.value.voiceEngine)
@@ -220,7 +220,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun downloadModel(lang: VoiceLang) = viewModelScope.launch {
         _voiceModel.value = _voiceModel.value + (lang to 0f)
         runCatching {
-            VoskModels.download(getApplication(), g.api.http, lang) { p -> _voiceModel.value = _voiceModel.value + (lang to p) }
+            VoskModels.download(getApplication<Application>(), g.api.http, lang) { p -> _voiceModel.value = _voiceModel.value + (lang to p) }
         }.onFailure { _messages.tryEmit("Model download failed: ${it.message}") }
             .onSuccess { _messages.tryEmit("${lang.label} offline voice model ready") }
         _voiceModel.value = _voiceModel.value + (lang to null)
@@ -228,7 +228,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun deleteModel(lang: VoiceLang) {
         speech.release()
-        VoskModels.delete(getApplication(), lang)
+        VoskModels.delete(getApplication<Application>(), lang)
         _voiceModel.value = _voiceModel.value + (lang to null)
     }
 
