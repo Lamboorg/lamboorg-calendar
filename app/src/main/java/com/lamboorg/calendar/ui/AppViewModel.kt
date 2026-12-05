@@ -55,6 +55,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val calendars: StateFlow<List<CalendarEntity>> = g.db.calendars().observeAll().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val events: StateFlow<List<EventEntity>> = g.db.events().observeAll().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val tasks: StateFlow<List<TaskEntity>> = g.db.tasks().observeActive().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val projects: StateFlow<List<com.lamboorg.calendar.data.db.ProjectEntity>> =
+        g.db.projects().observeActive().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val sync = g.protonSync.state
     val update = g.updater.state
 
@@ -207,10 +209,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- tasks -------------------------------------------------------------------
 
-    fun addTask(title: String, due: Long?, hasTime: Boolean, remindAt: Long?, notes: String = "") = viewModelScope.launch {
+    fun addTask(title: String, due: Long?, hasTime: Boolean, remindAt: Long?, notes: String = "", projectId: String? = null) = viewModelScope.launch {
         if (title.isBlank()) return@launch
-        g.tasks.add(title, due, hasTime, remindAt, notes)
+        g.tasks.add(title, due, hasTime, remindAt, notes, projectId)
     }
+
+    fun addProject(name: String, color: Int) = viewModelScope.launch {
+        if (name.isBlank()) return@launch
+        g.tasks.addProject(name, color)
+    }
+    fun updateProject(p: com.lamboorg.calendar.data.db.ProjectEntity) = viewModelScope.launch { g.tasks.updateProject(p) }
+    fun deleteProject(uuid: String) = viewModelScope.launch { g.tasks.deleteProject(uuid); _messages.tryEmit("Project deleted; its tasks moved to Inbox") }
+    fun moveTask(uuid: String, projectId: String?) = viewModelScope.launch { g.tasks.moveTask(uuid, projectId) }
 
     fun updateTask(t: TaskEntity) = viewModelScope.launch { g.tasks.update(t) }
     fun setDone(uuid: String, done: Boolean) = viewModelScope.launch { g.tasks.setDone(uuid, done) }
@@ -253,9 +263,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Creates a task from a parsed sentence and returns it (for "Undo"). */
-    suspend fun addParsedNow(p: ParsedTask): TaskEntity {
+    suspend fun addParsedNow(p: ParsedTask, projectId: String? = null): TaskEntity {
         val (due, hasTime, remindAt) = schedule(p, settings.value.taskReminderOnVoice)
-        return g.tasks.add(p.title, due, hasTime, remindAt)
+        return g.tasks.add(p.title, due, hasTime, remindAt, projectId = projectId)
     }
 
     fun downloadModel(lang: VoiceLang) = viewModelScope.launch {

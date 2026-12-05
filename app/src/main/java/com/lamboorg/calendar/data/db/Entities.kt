@@ -80,7 +80,7 @@ data class EventEntity(
     val editable: Boolean = true,
 )
 
-@Entity(tableName = "tasks", indices = [Index("dueUtc"), Index("done")])
+@Entity(tableName = "tasks", indices = [Index("dueUtc"), Index("done"), Index("projectId")])
 data class TaskEntity(
     @PrimaryKey val uuid: String,
     val title: String,
@@ -95,6 +95,22 @@ data class TaskEntity(
     val updatedAt: Long,
     /** Last change of the done flag; merged separately so ticking a box never loses an edit. */
     val doneChangedAt: Long = createdAt,
+    val deleted: Boolean = false,
+    val deletedAt: Long? = null,
+    /** Project the task belongs to; null = Inbox. */
+    val projectId: String? = null,
+)
+
+/** A to-do project; progress = done tasks / all tasks in it. */
+@Entity(tableName = "projects")
+data class ProjectEntity(
+    @PrimaryKey val uuid: String,
+    val name: String,
+    val color: Int,
+    val createdAt: Long,
+    val updatedAt: Long,
+    val sortOrder: Long = createdAt,
+    val archived: Boolean = false,
     val deleted: Boolean = false,
     val deletedAt: Long? = null,
 )

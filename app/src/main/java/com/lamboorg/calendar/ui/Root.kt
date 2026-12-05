@@ -30,6 +30,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.SyncProblem
@@ -58,6 +59,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lamboorg.calendar.R
 import com.lamboorg.calendar.ui.components.Labeled
 import com.lamboorg.calendar.ui.screens.CalendarScreen
+import com.lamboorg.calendar.ui.screens.ProjectsScreen
 import com.lamboorg.calendar.ui.screens.SettingsScreen
 import com.lamboorg.calendar.ui.screens.TasksScreen
 import com.lamboorg.calendar.ui.theme.BrandStyle
@@ -71,15 +73,17 @@ sealed interface OpenRequest {
 }
 
 enum class Tab(val label: String, val icon: ImageVector) {
-    CALENDAR("Calendar", Icons.Rounded.CalendarMonth),
+    PROJECTS("Projects", Icons.Rounded.Dashboard),
     TASKS("To-do", Icons.Rounded.TaskAlt),
+    CALENDAR("Calendar", Icons.Rounded.CalendarMonth),
     SETTINGS("Settings", Icons.Rounded.Settings),
 }
 
 @Composable
 fun Root(vm: AppViewModel, openRequest: MutableStateFlow<OpenRequest?>) {
     val c = L.colors
-    var tab by rememberSaveable { mutableStateOf(Tab.CALENDAR) }
+    // Projects is the home screen.
+    var tab by rememberSaveable { mutableStateOf(Tab.PROJECTS) }
     val snackbar = remember { SnackbarHostState() }
     val request by openRequest.collectAsStateWithLifecycle()
     val sync by vm.sync.collectAsStateWithLifecycle()
@@ -124,6 +128,7 @@ fun Root(vm: AppViewModel, openRequest: MutableStateFlow<OpenRequest?>) {
             }
             Box(Modifier.weight(1f)) {
                 when (tab) {
+                    Tab.PROJECTS -> ProjectsScreen(vm, snackbar, onOpenAll = { tab = Tab.TASKS })
                     Tab.CALENDAR -> CalendarScreen(vm)
                     Tab.TASKS -> TasksScreen(vm, snackbar)
                     Tab.SETTINGS -> SettingsScreen(vm)

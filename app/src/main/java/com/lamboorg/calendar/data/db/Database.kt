@@ -95,6 +95,27 @@ interface TaskDao {
 }
 
 @Dao
+interface ProjectDao {
+    @Query("SELECT * FROM projects WHERE deleted = 0 ORDER BY archived, sortOrder, name")
+    fun observeActive(): Flow<List<ProjectEntity>>
+
+    @Query("SELECT * FROM projects")
+    suspend fun allIncludingDeleted(): List<ProjectEntity>
+
+    @Query("SELECT * FROM projects WHERE uuid = :uuid")
+    suspend fun get(uuid: String): ProjectEntity?
+
+    @Upsert
+    suspend fun upsert(p: ProjectEntity)
+
+    @Upsert
+    suspend fun upsertAll(list: List<ProjectEntity>)
+
+    @Query("DELETE FROM projects WHERE deleted = 1 AND deletedAt < :before")
+    suspend fun purgeTombstones(before: Long)
+}
+
+@Dao
 interface SnoozeDao {
     @Query("SELECT * FROM snoozes ORDER BY at")
     suspend fun all(): List<SnoozeEntity>
@@ -110,8 +131,8 @@ interface SnoozeDao {
 }
 
 @Database(
-    entities = [CalendarEntity::class, EventEntity::class, TaskEntity::class, SnoozeEntity::class],
-    version = 1,
+    entities = [CalendarEntity::class, EventEntity::class, TaskEntity::class, SnoozeEntity::class, ProjectEntity::class],
+    version = 2,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -119,9 +140,25 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun events(): EventDao
     abstract fun tasks(): TaskDao
     abstract fun snoozes(): SnoozeDao
+    abstract fun projects(): ProjectDao
 
     companion object {
+        /** 1 -> 2: projects, and tasks can belong to one. */
+        private val MIGRATION_1_2 = object : androidx.room.migration.Migration(1, 2) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `tasks` ADD COLUMN `projectId` TEXT")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_tasks_projectId` ON `tasks` (`projectId`)")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `projects` (`uuid` TEXT NOT NULL, `name` TEXT NOT NULL, `color` INTEGER NOT NULL, " +
+                        "`createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, `sortOrder` INTEGER NOT NULL, `archived` INTEGER NOT NULL, " +
+                        "`deleted` INTEGER NOT NULL, `deletedAt` INTEGER, PRIMARY KEY(`uuid`))",
+                )
+            }
+        }
+
         fun create(context: Context): AppDatabase =
-            Room.databaseBuilder(context, AppDatabase::class.java, "lamboorg.db").build()
+            Room.databaseBuilder(context, AppDatabase::class.java, "lamboorg.db")
+                .addMigrations(MIGRATION_1_2)
+                .build()
     }
 }

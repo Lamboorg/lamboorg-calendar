@@ -197,7 +197,14 @@ object Pgp {
             SymmetricKeyAlgorithmTags.AES_128, SymmetricKeyAlgorithmTags.AES_192, SymmetricKeyAlgorithmTags.AES_256 -> "AES"
             else -> throw PGPException("unsupported session key algorithm ${sessionKey.algorithm}")
         }
-        val literal = packet(11, byteArrayOf('b'.code.toByte(), 0, 0, 0, 0, 0) + plaintext)
+        return encryptPackets(sessionKey, literal(plaintext), algo)
+    }
+
+    /** Binary literal data packet (empty file name, zero date). */
+    fun literal(data: ByteArray): ByteArray = packet(11, byteArrayOf('b'.code.toByte(), 0, 0, 0, 0, 0) + data)
+
+    /** SEIPD v1 around already-built inner packets (literal data, or one-pass signature + literal + signature). */
+    fun encryptPackets(sessionKey: PGPSessionKey, literal: ByteArray, algo: String = "AES"): ByteArray {
         val prefix = ByteArray(16).also { random.nextBytes(it) }
         val pre = prefix + prefix.copyOfRange(14, 16)
         val mdcHeader = byteArrayOf(0xD3.toByte(), 0x14)
@@ -222,6 +229,109 @@ object Pgp {
         gen.update(data)
         val sig = gen.generate()
         return armor { sig.encode(it) }
+    }
+
+    /** Detached binary signature (not armored). */
+    fun signDetachedBinary(ring: UnlockedRing, data: ByteArray): ByteArray {
+        val key = ring.signingKey()
+        val gen = PGPSignatureGenerator(BcPGPContentSignerBuilder(key.publicKey.algorithm, HashAlgorithmTags.SHA256))
+        gen.init(PGPSignature.BINARY_DOCUMENT, key.privateKey)
+        val sub = PGPSignatureSubpacketGenerator()
+        sub.setSignatureCreationTime(false, Date())
+        sub.setIssuerFingerprint(false, key.publicKey)
+        gen.setHashedSubpackets(sub.generate())
+        gen.update(data)
+        return gen.generate().encoded
+    }
+
+    /** One-pass signature + literal + signature: the inside of a signed message. */
+    fun signedInner(data: ByteArray, signer: UnlockedRing): ByteArray {
+        val key = signer.signingKey()
+        val gen = PGPSignatureGenerator(BcPGPContentSignerBuilder(key.publicKey.algorithm, HashAlgorithmTags.SHA256))
+        gen.init(PGPSignature.BINARY_DOCUMENT, key.privateKey)
+        val sub = PGPSignatureSubpacketGenerator()
+        sub.setSignatureCreationTime(false, Date())
+        sub.setIssuerFingerprint(false, key.publicKey)
+        gen.setHashedSubpackets(sub.generate())
+        val out = ByteArrayOutputStream()
+        gen.generateOnePassVersion(false).encode(out)
+        out.write(literal(data))
+        gen.update(data)
+        gen.generate().encode(out)
+        return out.toByteArray()
+    }
+
+    fun armorMessage(binary: ByteArray): String = armor { it.write(binary) }
+
+    /** Message encrypted to [recipient] with [sessionKey] (a fresh one if null). */
+    fun encryptArmored(data: ByteArray, recipient: PGPPublicKey, sessionKey: PGPSessionKey = newSessionKey()): String =
+        armorMessage(encryptSessionKey(sessionKey, recipient) + encryptPackets(sessionKey, literal(data)))
+
+    /** Message encrypted to [recipient] and signed inside by [signer] (openpgp.js encryptAndSign). */
+    fun encryptAndSignArmored(data: ByteArray, recipient: PGPPublicKey, signer: UnlockedRing): String {
+        val sk = newSessionKey()
+        return armorMessage(encryptSessionKey(sk, recipient) + encryptPackets(sk, signedInner(data, signer)))
+    }
+
+    /** Decrypts a data packet (SEIPD) that has no key packet, with a known session key. */
+    fun decryptWithSessionKey(dataPacket: ByteArray, sessionKey: PGPSessionKey): ByteArray {
+        val factory = BcPGPObjectFactory(PGPUtil.getDecoderStream(ByteArrayInputStream(dataPacket)))
+        var obj: Any? = factory.nextObject()
+        while (obj != null && obj !is PGPEncryptedDataList) obj = factory.nextObject()
+        val list = obj as? PGPEncryptedDataList ?: throw PGPException("not encrypted data")
+        val ed = list.extractSessionKeyEncryptedData()
+        val data = readLiteral(ed.getDataStream(BcSessionKeyDataDecryptorFactory(sessionKey)))
+        if (ed.isIntegrityProtected && !ed.verify()) throw PGPException("integrity check failed")
+        return data
+    }
+
+    /**
+     * New key like Proton Drive's node keys: EdDSA (legacy Ed25519) primary for signing,
+     * ECDH Curve25519 subkey for encryption, user ID "Drive key", locked with [passphrase].
+     */
+    fun generateKey(passphrase: String, userId: String = "Drive key"): Pair<String, UnlockedRing> {
+        val now = Date()
+        val ed = org.bouncycastle.crypto.generators.Ed25519KeyPairGenerator().apply {
+            init(org.bouncycastle.crypto.params.Ed25519KeyGenerationParameters(random))
+        }.generateKeyPair()
+        val x = org.bouncycastle.crypto.generators.X25519KeyPairGenerator().apply {
+            init(org.bouncycastle.crypto.params.X25519KeyGenerationParameters(random))
+        }.generateKeyPair()
+        val signPair = org.bouncycastle.openpgp.operator.bc.BcPGPKeyPair(org.bouncycastle.bcpg.PublicKeyAlgorithmTags.EDDSA_LEGACY, ed, now)
+        val encPair = org.bouncycastle.openpgp.operator.bc.BcPGPKeyPair(org.bouncycastle.bcpg.PublicKeyAlgorithmTags.ECDH, x, now)
+        val signHashed = PGPSignatureSubpacketGenerator().apply {
+            setKeyFlags(false, org.bouncycastle.bcpg.sig.KeyFlags.CERTIFY_OTHER or org.bouncycastle.bcpg.sig.KeyFlags.SIGN_DATA)
+            setPreferredSymmetricAlgorithms(false, intArrayOf(SymmetricKeyAlgorithmTags.AES_256, SymmetricKeyAlgorithmTags.AES_128))
+            setPreferredHashAlgorithms(false, intArrayOf(HashAlgorithmTags.SHA256, HashAlgorithmTags.SHA512))
+            setPreferredCompressionAlgorithms(false, intArrayOf(0))
+            setFeature(false, org.bouncycastle.bcpg.sig.Features.FEATURE_MODIFICATION_DETECTION)
+            setSignatureCreationTime(false, now)
+        }.generate()
+        val encHashed = PGPSignatureSubpacketGenerator().apply {
+            setKeyFlags(false, org.bouncycastle.bcpg.sig.KeyFlags.ENCRYPT_COMMS or org.bouncycastle.bcpg.sig.KeyFlags.ENCRYPT_STORAGE)
+            setSignatureCreationTime(false, now)
+        }.generate()
+        val digests = BcPGPDigestCalculatorProvider()
+        val encryptor = org.bouncycastle.openpgp.operator.bc.BcPBESecretKeyEncryptorBuilder(
+            SymmetricKeyAlgorithmTags.AES_256, digests.get(HashAlgorithmTags.SHA256), 0x60,
+        ).setSecureRandom(random).build(passphrase.toCharArray())
+        val gen = org.bouncycastle.openpgp.PGPKeyRingGenerator(
+            PGPSignature.POSITIVE_CERTIFICATION, signPair, userId, digests.get(HashAlgorithmTags.SHA1),
+            signHashed, null, BcPGPContentSignerBuilder(signPair.publicKey.algorithm, HashAlgorithmTags.SHA256), encryptor,
+        )
+        gen.addSubKey(encPair, encHashed, null)
+        val ring = gen.generateSecretKeyRing()
+        val armored = armor { ring.encode(it) }
+        return armored to unlock(armored, passphrase)
+    }
+
+    /** Random 32 bytes as base64, the passphrase format Proton Drive uses. */
+    fun randomPassphrase(): String = java.util.Base64.getEncoder().encodeToString(ByteArray(32).also { random.nextBytes(it) })
+
+    fun hmacSha256Hex(key: ByteArray, message: String): String {
+        val mac = javax.crypto.Mac.getInstance("HmacSHA256")
+        mac.init(SecretKeySpec(key, "HmacSHA256"))
+        return mac.doFinal(message.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
     }
 
     private fun armor(write: (OutputStream) -> Unit): String {

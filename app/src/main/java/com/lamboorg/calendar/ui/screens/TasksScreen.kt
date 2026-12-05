@@ -39,6 +39,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.ExpandLess
@@ -110,9 +111,20 @@ import java.time.LocalTime
 import java.time.ZoneOffset
 
 @Composable
-fun TasksScreen(vm: AppViewModel, snackbar: SnackbarHostState) {
+fun TasksScreen(vm: AppViewModel, snackbar: SnackbarHostState, taskScope: TaskScope = TaskScope.All, onBack: (() -> Unit)? = null) {
     val c = L.colors
-    val tasks by vm.tasks.collectAsStateWithLifecycle()
+    val allTasks by vm.tasks.collectAsStateWithLifecycle()
+    val projects by vm.projects.collectAsStateWithLifecycle()
+    val projectMap = projects.associateBy { it.uuid }
+    val tasks = when (taskScope) {
+        TaskScope.All -> allTasks
+        TaskScope.Inbox -> allTasks.filter { it.projectId == null || it.projectId !in projectMap }
+        is TaskScope.Project -> allTasks.filter { it.projectId == taskScope.id }
+    }
+    val newTaskProject = (taskScope as? TaskScope.Project)?.id
+    val label: (TaskEntity) -> Pair<String, Int>? = { t ->
+        if (taskScope == TaskScope.All) t.projectId?.let { projectMap[it] }?.let { it.name to it.color } else null
+    }
     val listening by vm.listening.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
@@ -135,7 +147,7 @@ fun TasksScreen(vm: AppViewModel, snackbar: SnackbarHostState) {
                 scope.launch {
                     val parsed = TaskParser.parse(l.text)
                     if (parsed.title.isBlank()) { vm.toast("Couldn't find a task in “${l.text}”"); return@launch }
-                    val t = vm.addParsedNow(parsed)
+                    val t = vm.addParsedNow(parsed, newTaskProject)
                     val whenText = t.dueUtc?.let { " · " + Fmt.relative(it, t.dueHasTime) }.orEmpty()
                     val r = snackbar.showSnackbar("Added “${t.title}”$whenText", actionLabel = "Undo", duration = SnackbarDuration.Long)
                     if (r == SnackbarResult.ActionPerformed) vm.deleteTask(t.uuid)
@@ -167,9 +179,19 @@ fun TasksScreen(vm: AppViewModel, snackbar: SnackbarHostState) {
     Box(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 120.dp)) {
             item {
+                val title = when (taskScope) {
+                    TaskScope.All -> "TO-DO"
+                    TaskScope.Inbox -> "INBOX"
+                    is TaskScope.Project -> projectMap[taskScope.id]?.name?.uppercase() ?: "PROJECT"
+                }
                 Row(Modifier.fillMaxWidth().padding(start = 4.dp, top = 4.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("TO-DO", fontFamily = com.lamboorg.calendar.ui.theme.Michroma, fontSize = 17.sp, letterSpacing = 1.sp, color = c.text, modifier = Modifier.weight(1f))
+                    if (onBack != null) com.lamboorg.calendar.ui.components.IconBtn(Icons.AutoMirrored.Rounded.ArrowBack, "Back", onBack)
+                    Text(title, fontFamily = com.lamboorg.calendar.ui.theme.Michroma, fontSize = 17.sp, letterSpacing = 1.sp, color = c.text, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text("${open.size} open", color = c.text3, fontSize = 13.sp)
+                }
+                if (taskScope != TaskScope.All && tasks.isNotEmpty()) {
+                    val color = (taskScope as? TaskScope.Project)?.let { projectMap[it.id]?.color }?.let { Color(it) } ?: c.accent
+                    ProgressLine(done.size, tasks.size, color, Modifier.padding(start = 4.dp, end = 4.dp, bottom = 6.dp))
                 }
             }
             if (open.isEmpty()) item {
@@ -179,10 +201,10 @@ fun TasksScreen(vm: AppViewModel, snackbar: SnackbarHostState) {
                     Text("Hold the red button and say something like\n“call mom tomorrow at 5pm” or “明日の15時に歯医者”", color = c.text3, fontSize = 14.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                 }
             }
-            section("Overdue", overdue, c.danger, { editing = it }, { t, d -> vm.setDone(t.uuid, d) }, ::delete)
-            section("Today", today, c.text2, { editing = it }, { t, d -> vm.setDone(t.uuid, d) }, ::delete)
-            section("Upcoming", upcoming, c.text2, { editing = it }, { t, d -> vm.setDone(t.uuid, d) }, ::delete)
-            section("Someday", someday, c.text2, { editing = it }, { t, d -> vm.setDone(t.uuid, d) }, ::delete)
+            section("Overdue", overdue, c.danger, label, { editing = it }, { t, d -> vm.setDone(t.uuid, d) }, ::delete)
+            section("Today", today, c.text2, label, { editing = it }, { t, d -> vm.setDone(t.uuid, d) }, ::delete)
+            section("Upcoming", upcoming, c.text2, label, { editing = it }, { t, d -> vm.setDone(t.uuid, d) }, ::delete)
+            section("Someday", someday, c.text2, label, { editing = it }, { t, d -> vm.setDone(t.uuid, d) }, ::delete)
             if (done.isNotEmpty()) {
                 item(key = "done-header") {
                     Row(
@@ -193,7 +215,7 @@ fun TasksScreen(vm: AppViewModel, snackbar: SnackbarHostState) {
                         Icon(if (showDone) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null, tint = c.text3)
                     }
                 }
-                if (showDone) items(done.take(100), key = { it.uuid }) { t -> TaskRow(t, { editing = t }, { d -> vm.setDone(t.uuid, d) }, { delete(t) }) }
+                if (showDone) items(done.take(100), key = { it.uuid }) { t -> TaskRow(t, label(t), { editing = t }, { d -> vm.setDone(t.uuid, d) }, { delete(t) }) }
             }
         }
 
@@ -315,7 +337,7 @@ fun TasksScreen(vm: AppViewModel, snackbar: SnackbarHostState) {
         if (vm.voiceModelInstalled(lang) && p == null) askModel = null
     }
 
-    if (creating) TaskEditor(vm, null, onDismiss = { creating = false })
+    if (creating) TaskEditor(vm, null, onDismiss = { creating = false }, defaultProject = newTaskProject)
     editing?.let { t -> TaskEditor(vm, t, onDismiss = { editing = null }) }
 }
 
@@ -323,6 +345,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.section(
     title: String,
     list: List<TaskEntity>,
     color: Color,
+    label: (TaskEntity) -> Pair<String, Int>?,
     onEdit: (TaskEntity) -> Unit,
     onDone: (TaskEntity, Boolean) -> Unit,
     onDelete: (TaskEntity) -> Unit,
@@ -331,11 +354,11 @@ private fun androidx.compose.foundation.lazy.LazyListScope.section(
     item(key = "h-$title") {
         Text(title.uppercase(), color = color, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.sp, modifier = Modifier.padding(start = 4.dp, top = 16.dp, bottom = 6.dp))
     }
-    items(list, key = { it.uuid }) { t -> TaskRow(t, { onEdit(t) }, { d -> onDone(t, d) }, { onDelete(t) }) }
+    items(list, key = { it.uuid }) { t -> TaskRow(t, label(t), { onEdit(t) }, { d -> onDone(t, d) }, { onDelete(t) }) }
 }
 
 @Composable
-private fun TaskRow(t: TaskEntity, onClick: () -> Unit, onDone: (Boolean) -> Unit, onDelete: () -> Unit) {
+private fun TaskRow(t: TaskEntity, project: Pair<String, Int>?, onClick: () -> Unit, onDone: (Boolean) -> Unit, onDelete: () -> Unit) {
     val c = L.colors
     val state = rememberSwipeToDismissBoxState(confirmValueChange = { v ->
         if (v != SwipeToDismissBoxValue.Settled) { onDelete(); true } else false
@@ -377,6 +400,13 @@ private fun TaskRow(t: TaskEntity, onClick: () -> Unit, onDone: (Boolean) -> Uni
                     textDecoration = if (t.done) TextDecoration.LineThrough else null, maxLines = 2, overflow = TextOverflow.Ellipsis,
                 )
                 val due = t.dueUtc
+                if (project != null) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp)) {
+                        Box(Modifier.size(7.dp).clip(CircleShape).background(Color(project.second)))
+                        Spacer(Modifier.width(5.dp))
+                        Text(project.first, color = c.text3, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
                 if (due != null || t.notes.isNotBlank()) {
                     Text(
                         listOfNotNull(due?.let { Fmt.relative(it, t.dueHasTime) }, t.notes.takeIf { it.isNotBlank() }).joinToString(" · "),
@@ -398,8 +428,10 @@ private fun TaskRow(t: TaskEntity, onClick: () -> Unit, onDone: (Boolean) -> Uni
 private enum class RemindMode(val label: String) { NONE("None"), AT_DUE("At due time"), BEFORE_10("10 min before"), BEFORE_60("1 h before"), MORNING("Morning of, 9:00"), CUSTOM("Custom") }
 
 @Composable
-fun TaskEditor(vm: AppViewModel, task: TaskEntity?, onDismiss: () -> Unit) {
+fun TaskEditor(vm: AppViewModel, task: TaskEntity?, onDismiss: () -> Unit, defaultProject: String? = null) {
     val c = L.colors
+    val projects by vm.projects.collectAsStateWithLifecycle()
+    var projectId by remember { mutableStateOf(task?.projectId ?: defaultProject) }
     val zone = Fmt.zone
     val ctx = LocalContext.current
     val initialDue = task?.dueUtc?.let { LocalDateTime.ofInstant(Instant.ofEpochMilli(it), zone) }
@@ -445,8 +477,8 @@ fun TaskEditor(vm: AppViewModel, task: TaskEntity?, onDismiss: () -> Unit) {
             mode == RemindMode.MORNING -> morning
             else -> task?.remindAtUtc
         }
-        if (task == null) vm.addTask(t, due, tm != null, remindAt, notes)
-        else vm.updateTask(task.copy(title = t, notes = notes, dueUtc = due, dueHasTime = tm != null, remindAtUtc = remindAt))
+        if (task == null) vm.addTask(t, due, tm != null, remindAt, notes, projectId)
+        else vm.updateTask(task.copy(title = t, notes = notes, dueUtc = due, dueHasTime = tm != null, remindAtUtc = remindAt, projectId = projectId))
         onDismiss()
     }
 
@@ -454,6 +486,13 @@ fun TaskEditor(vm: AppViewModel, task: TaskEntity?, onDismiss: () -> Unit) {
         Column(Modifier.fillMaxWidth().imePadding().padding(horizontal = 18.dp).padding(bottom = 24.dp)) {
             PlainField(title, { title = it }, if (task == null) "What needs doing? (e.g. “gym tomorrow 7pm”)" else "Title", big = true)
             PlainField(notes, { notes = it }, "Notes", singleLine = false)
+            if (projects.isNotEmpty()) {
+                Text("Project", color = c.text3, fontSize = 13.sp, modifier = Modifier.padding(start = 4.dp, top = 16.dp, bottom = 8.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Chip("Inbox", projectId == null, { projectId = null })
+                    for (p in projects) Chip(p.name, projectId == p.uuid, { projectId = p.uuid })
+                }
+            }
             Text("Due", color = c.text3, fontSize = 13.sp, modifier = Modifier.padding(start = 4.dp, top = 16.dp, bottom = 8.dp))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 val today = LocalDate.now()
@@ -506,5 +545,29 @@ fun TaskEditor(vm: AppViewModel, task: TaskEntity?, onDismiss: () -> Unit) {
             confirmButton = { TextAction("OK", { time = LocalTime.of(state.hour, state.minute); dueTouched = true; pickTime = false }) },
             dismissButton = { TextAction("Cancel", { pickTime = false }) },
         )
+    }
+}
+
+
+/** Which tasks a to-do screen shows. */
+sealed interface TaskScope {
+    data object All : TaskScope
+    data object Inbox : TaskScope
+    data class Project(val id: String) : TaskScope
+}
+
+/** Thin rounded progress bar with "x of y done" and the percentage. */
+@Composable
+fun ProgressLine(done: Int, total: Int, color: Color, modifier: Modifier = Modifier) {
+    val c = L.colors
+    val fraction = if (total == 0) 0f else done.toFloat() / total
+    Column(modifier.fillMaxWidth()) {
+        Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)).background(c.btnBg)) {
+            Box(Modifier.fillMaxWidth(fraction).height(6.dp).clip(RoundedCornerShape(3.dp)).background(color))
+        }
+        Row(Modifier.padding(top = 4.dp)) {
+            Text("$done of $total done", color = c.text3, fontSize = 12.sp, modifier = Modifier.weight(1f))
+            Text("${(fraction * 100).toInt()}%", color = c.text2, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        }
     }
 }

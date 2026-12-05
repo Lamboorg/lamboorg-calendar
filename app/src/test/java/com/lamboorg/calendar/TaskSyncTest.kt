@@ -1,5 +1,6 @@
 package com.lamboorg.calendar
 
+import com.lamboorg.calendar.data.db.ProjectEntity
 import com.lamboorg.calendar.data.db.TaskEntity
 import com.lamboorg.calendar.tasks.sync.SyncCrypto
 import com.lamboorg.calendar.tasks.sync.TaskDoc
@@ -74,5 +75,22 @@ class TaskSyncTest {
             throw AssertionError("tampering not detected")
         } catch (_: WrongPassphraseException) {
         }
+    }
+
+    @Test fun projectsMergeAndTravelInTheFile() {
+        val now = 1_000_000L
+        val a = ProjectEntity("p1", "Uni", 1, createdAt = 1, updatedAt = 10)
+        val b = ProjectEntity("p1", "University", 2, createdAt = 1, updatedAt = 20)
+        val r = TaskMerge.mergeProjects(listOf(a), listOf(b, ProjectEntity("p2", "Gym", 3, 5, 5)), now)
+        assertEquals("University", r.merged.single { it.uuid == "p1" }.name)
+        assertEquals(2, r.merged.size)
+        val task = t("x", "Read chapter 3", 10).copy(projectId = "p1")
+        val doc = TaskDoc(tasks = listOf(TaskDto.of(task)), projects = r.merged.map { com.lamboorg.calendar.tasks.sync.ProjectDto.of(it) })
+        val back = TaskDoc.decode(TaskDoc.encode(doc))
+        assertEquals("p1", back.tasks.single().projectId)
+        assertEquals(setOf("p1", "p2"), back.projects.map { it.uuid }.toSet())
+        // Files written before projects existed still read fine.
+        val old = TaskDoc.decode("""{"format":"lamboorg-tasks","version":1,"tasks":[{"uuid":"a","title":"x","createdAt":1,"updatedAt":1,"doneChangedAt":1}]}""".toByteArray())
+        assertEquals(null, old.tasks.single().projectId)
     }
 }

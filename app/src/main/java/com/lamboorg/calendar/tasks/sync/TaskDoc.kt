@@ -1,5 +1,6 @@
 package com.lamboorg.calendar.tasks.sync
 
+import com.lamboorg.calendar.data.db.ProjectEntity
 import com.lamboorg.calendar.data.db.TaskEntity
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -20,11 +21,31 @@ data class TaskDto(
     val doneChangedAt: Long,
     val deleted: Boolean = false,
     val deletedAt: Long? = null,
+    val projectId: String? = null,
 ) {
-    fun toEntity() = TaskEntity(uuid, title, notes, dueUtc, dueHasTime, remindAtUtc, done, doneAt, createdAt, updatedAt, doneChangedAt, deleted, deletedAt)
+    fun toEntity() = TaskEntity(uuid, title, notes, dueUtc, dueHasTime, remindAtUtc, done, doneAt, createdAt, updatedAt, doneChangedAt, deleted, deletedAt, projectId)
 
     companion object {
-        fun of(t: TaskEntity) = TaskDto(t.uuid, t.title, t.notes, t.dueUtc, t.dueHasTime, t.remindAtUtc, t.done, t.doneAt, t.createdAt, t.updatedAt, t.doneChangedAt, t.deleted, t.deletedAt)
+        fun of(t: TaskEntity) = TaskDto(t.uuid, t.title, t.notes, t.dueUtc, t.dueHasTime, t.remindAtUtc, t.done, t.doneAt, t.createdAt, t.updatedAt, t.doneChangedAt, t.deleted, t.deletedAt, t.projectId)
+    }
+}
+
+@Serializable
+data class ProjectDto(
+    val uuid: String,
+    val name: String,
+    val color: Int,
+    val createdAt: Long,
+    val updatedAt: Long,
+    val sortOrder: Long = createdAt,
+    val archived: Boolean = false,
+    val deleted: Boolean = false,
+    val deletedAt: Long? = null,
+) {
+    fun toEntity() = ProjectEntity(uuid, name, color, createdAt, updatedAt, sortOrder, archived, deleted, deletedAt)
+
+    companion object {
+        fun of(p: ProjectEntity) = ProjectDto(p.uuid, p.name, p.color, p.createdAt, p.updatedAt, p.sortOrder, p.archived, p.deleted, p.deletedAt)
     }
 }
 
@@ -35,6 +56,7 @@ data class TaskDoc(
     val writtenBy: String = "",
     val writtenAt: Long = 0,
     val tasks: List<TaskDto> = emptyList(),
+    val projects: List<ProjectDto> = emptyList(),
 ) {
     companion object {
         private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
@@ -79,7 +101,38 @@ object TaskMerge {
         )
     }
 
-    private fun tieKey(t: TaskEntity) = listOf(t.deleted, t.title, t.notes, t.dueUtc, t.dueHasTime, t.remindAtUtc).joinToString("\u0000")
+    private fun tieKey(t: TaskEntity) = listOf(t.deleted, t.title, t.notes, t.dueUtc, t.dueHasTime, t.remindAtUtc, t.projectId).joinToString("\u0000")
+
+    /** Projects: the most recent edit wins (name, color, order, archived, deleted). */
+    fun mergeProjects(local: List<ProjectEntity>, remote: List<ProjectEntity>, now: Long = System.currentTimeMillis()): ProjectResult {
+        val l = local.associateBy { it.uuid }
+        val r = remote.associateBy { it.uuid }
+        val merged = ArrayList<ProjectEntity>()
+        val localChanges = ArrayList<ProjectEntity>()
+        var remoteNeedsUpdate = false
+        for (uuid in l.keys + r.keys) {
+            val a = l[uuid]
+            val b = r[uuid]
+            val m = when {
+                a != null && b != null -> when {
+                    a.updatedAt != b.updatedAt -> if (a.updatedAt > b.updatedAt) a else b
+                    else -> if (listOf(a.deleted, a.name, a.color, a.archived, a.sortOrder).joinToString("\u0000") >= listOf(b.deleted, b.name, b.color, b.archived, b.sortOrder).joinToString("\u0000")) a else b
+                }.copy(createdAt = minOf(a.createdAt, b.createdAt))
+                a != null -> a
+                else -> b!!
+            }
+            if (m.deleted && (m.deletedAt ?: m.updatedAt) < now - TOMBSTONE_TTL_MS) {
+                if (b != null) remoteNeedsUpdate = true
+                continue
+            }
+            merged += m
+            if (a != m) localChanges += m
+            if (b != m) remoteNeedsUpdate = true
+        }
+        return ProjectResult(merged, localChanges, remoteNeedsUpdate)
+    }
+
+    class ProjectResult(val merged: List<ProjectEntity>, val localChanges: List<ProjectEntity>, val remoteNeedsUpdate: Boolean)
 
     fun merge(local: List<TaskEntity>, remote: List<TaskEntity>, now: Long = System.currentTimeMillis()): Result {
         val localMap = local.associateBy { it.uuid }
