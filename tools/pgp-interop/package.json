@@ -1,0 +1,9 @@
+{
+  "name": "lamboorg-pgp-interop",
+  "private": true,
+  "type": "module",
+  "description": "Cross-checks the app's OpenPGP output against openpgp.js (the library Proton's web apps use).",
+  "dependencies": {
+    "openpgp": "5.11.3"
+  }
+}

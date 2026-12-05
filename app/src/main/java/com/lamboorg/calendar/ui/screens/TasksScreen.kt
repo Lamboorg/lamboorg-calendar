@@ -1,0 +1,509 @@
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+
+package com.lamboorg.calendar.ui.screens
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.text.format.DateFormat
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
+import androidx.compose.material3.Text
+import androidx.compose.material3.TimePicker
+import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.rememberSwipeToDismissBoxState
+import androidx.compose.material3.rememberTimePickerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.lamboorg.calendar.data.VoiceLang
+import com.lamboorg.calendar.data.db.TaskEntity
+import com.lamboorg.calendar.speech.Listening
+import com.lamboorg.calendar.speech.TaskParser
+import com.lamboorg.calendar.speech.VoskModels
+import com.lamboorg.calendar.ui.AppViewModel
+import com.lamboorg.calendar.ui.Fmt
+import com.lamboorg.calendar.ui.components.Chip
+import com.lamboorg.calendar.ui.components.OledButton
+import com.lamboorg.calendar.ui.components.PlainField
+import com.lamboorg.calendar.ui.components.SoftButton
+import com.lamboorg.calendar.ui.components.TextAction
+import com.lamboorg.calendar.ui.theme.L
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
+import java.time.ZoneOffset
+
+@Composable
+fun TasksScreen(vm: AppViewModel, snackbar: SnackbarHostState) {
+    val c = L.colors
+    val tasks by vm.tasks.collectAsStateWithLifecycle()
+    val listening by vm.listening.collectAsStateWithLifecycle()
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
+    val ctx = LocalContext.current
+    val haptics = LocalHapticFeedback.current
+    var editing by remember { mutableStateOf<TaskEntity?>(null) }
+    var creating by remember { mutableStateOf(false) }
+    var showDone by rememberSaveable { mutableStateOf(false) }
+    var askModel by remember { mutableStateOf<VoiceLang?>(null) }
+
+    val micLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (!ok) vm.toast("Microphone permission is needed for voice input") else vm.toast("Hold the button and talk")
+    }
+
+    // Final transcript -> task.
+    LaunchedEffect(listening) {
+        when (val l = listening) {
+            is Listening.Done -> {
+                vm.speech.reset()
+                scope.launch {
+                    val parsed = TaskParser.parse(l.text)
+                    if (parsed.title.isBlank()) { vm.toast("Couldn't find a task in “${l.text}”"); return@launch }
+                    val t = vm.addParsedNow(parsed)
+                    val whenText = t.dueUtc?.let { " · " + Fmt.relative(it, t.dueHasTime) }.orEmpty()
+                    val r = snackbar.showSnackbar("Added “${t.title}”$whenText", actionLabel = "Undo", duration = SnackbarDuration.Long)
+                    if (r == SnackbarResult.ActionPerformed) vm.deleteTask(t.uuid)
+                }
+            }
+            is Listening.Error -> { vm.toast(l.message); vm.speech.reset() }
+            else -> {}
+        }
+    }
+
+    val now = System.currentTimeMillis()
+    val startOfToday = LocalDate.now().atStartOfDay(Fmt.zone).toInstant().toEpochMilli()
+    val endOfToday = startOfToday + 86_400_000L
+    val open = tasks.filter { !it.done }
+    val overdue = open.filter { t -> t.dueUtc != null && (if (t.dueHasTime) t.dueUtc < now else t.dueUtc < startOfToday) }
+    val today = open.filter { t -> t !in overdue && t.dueUtc != null && t.dueUtc < endOfToday }
+    val upcoming = open.filter { t -> t.dueUtc != null && t.dueUtc >= endOfToday }
+    val someday = open.filter { it.dueUtc == null }
+    val done = tasks.filter { it.done }.sortedByDescending { it.doneAt ?: it.doneChangedAt }
+
+    fun delete(t: TaskEntity) {
+        vm.deleteTask(t.uuid)
+        scope.launch {
+            if (snackbar.showSnackbar("Deleted “${t.title}”", actionLabel = "Undo") == SnackbarResult.ActionPerformed) vm.restoreTask(t.uuid)
+        }
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 120.dp)) {
+            item {
+                Row(Modifier.fillMaxWidth().padding(start = 4.dp, top = 4.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("TO-DO", fontFamily = com.lamboorg.calendar.ui.theme.Michroma, fontSize = 17.sp, letterSpacing = 1.sp, color = c.text, modifier = Modifier.weight(1f))
+                    Text("${open.size} open", color = c.text3, fontSize = 13.sp)
+                }
+            }
+            if (open.isEmpty()) item {
+                Column(Modifier.fillMaxWidth().padding(vertical = 40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("All clear", color = c.text, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
+                    Spacer(Modifier.height(6.dp))
+                    Text("Hold the red button and say something like\n“call mom tomorrow at 5pm” or “明日の15時に歯医者”", color = c.text3, fontSize = 14.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                }
+            }
+            section("Overdue", overdue, c.danger, { editing = it }, { t, d -> vm.setDone(t.uuid, d) }, ::delete)
+            section("Today", today, c.text2, { editing = it }, { t, d -> vm.setDone(t.uuid, d) }, ::delete)
+            section("Upcoming", upcoming, c.text2, { editing = it }, { t, d -> vm.setDone(t.uuid, d) }, ::delete)
+            section("Someday", someday, c.text2, { editing = it }, { t, d -> vm.setDone(t.uuid, d) }, ::delete)
+            if (done.isNotEmpty()) {
+                item(key = "done-header") {
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = 18.dp).clip(RoundedCornerShape(8.dp)).clickable { showDone = !showDone }.padding(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("DONE · ${done.size}", color = c.text3, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.sp, modifier = Modifier.weight(1f))
+                        Icon(if (showDone) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null, tint = c.text3)
+                    }
+                }
+                if (showDone) items(done.take(100), key = { it.uuid }) { t -> TaskRow(t, { editing = t }, { d -> vm.setDone(t.uuid, d) }, { delete(t) }) }
+            }
+        }
+
+        // ---- listening overlay
+        AnimatedVisibility(
+            visible = listening is Listening.Active,
+            enter = fadeIn(), exit = fadeOut(),
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 96.dp, start = 20.dp, end = 20.dp),
+        ) {
+            val partial = (listening as? Listening.Active)?.partial.orEmpty()
+            val engine = (listening as? Listening.Active)?.engine.orEmpty()
+            val pulse = rememberInfiniteTransition(label = "pulse").animateFloat(0.7f, 1.15f, infiniteRepeatable(tween(650), RepeatMode.Reverse), label = "p").value
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(c.tooltipBg).padding(16.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(10.dp).scale(pulse).clip(CircleShape).background(c.red))
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        "Listening · ${settings.voiceLang.label}" + if (engine == "offline") " · offline" else "",
+                        color = c.tooltipFg.copy(alpha = 0.7f), fontSize = 13.sp,
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(partial.ifBlank { "Say the task, the day and the time…" }, color = c.tooltipFg, fontSize = 17.sp, fontWeight = FontWeight.Medium)
+                Spacer(Modifier.height(6.dp))
+                Text("Release to add", color = c.tooltipFg.copy(alpha = 0.5f), fontSize = 12.sp)
+            }
+        }
+
+        // ---- red add button (tap = type, hold = talk)
+        val onHoldStart = rememberUpdatedState {
+            when {
+                ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED -> {
+                    micLauncher.launch(Manifest.permission.RECORD_AUDIO); false
+                }
+                vm.needsModel() -> { askModel = settings.voiceLang; false }
+                else -> {
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    vm.startListening(); true
+                }
+            }
+        }
+        Row(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 20.dp, vertical = 18.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                settings.voiceLang.label,
+                color = c.btnFg, fontWeight = FontWeight.Bold, fontSize = 13.sp,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(c.btnBg)
+                    .clickable { vm.updateSettings { it.copy(voiceLang = if (it.voiceLang == VoiceLang.EN) VoiceLang.JA else VoiceLang.EN) } }
+                    .padding(horizontal = 14.dp, vertical = 17.dp),
+            )
+            Spacer(Modifier.width(10.dp))
+            Box(
+                Modifier
+                    .weight(1f)
+                    .height(56.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(c.red)
+                    .background(Brush.verticalGradient(0f to Color.White.copy(alpha = 0.22f), 0.5f to Color.Transparent))
+                    .pointerInput(Unit) {
+                        detectTapGestures(
+                            onPress = {
+                                var started = false
+                                val job = scope.launch {
+                                    delay(220)
+                                    started = onHoldStart.value()
+                                }
+                                val released = tryAwaitRelease()
+                                val wasHold = job.isCompleted
+                                job.cancel()
+                                if (started) {
+                                    if (released) vm.stopListening() else vm.cancelListening()
+                                } else if (released && !wasHold) {
+                                    creating = true
+                                }
+                            },
+                        )
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.Mic, null, tint = c.onRed)
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        if (listening is Listening.Active) "Listening…" else "Add task",
+                        color = c.onRed, fontWeight = FontWeight.Bold, fontSize = 16.sp,
+                    )
+                }
+            }
+        }
+    }
+
+    askModel?.let { lang ->
+        val info = VoskModels.models.getValue(lang)
+        val progress by vm.voiceModel.collectAsStateWithLifecycle()
+        val p = progress[lang]
+        AlertDialog(
+            onDismissRequest = { askModel = null },
+            containerColor = c.page,
+            title = { Text("Offline voice (${lang.label})") },
+            text = {
+                Text(
+                    if (p != null) "Downloading… ${(p * 100).toInt()}%"
+                    else "This phone has no speech service, so voice input runs fully offline with Vosk. " +
+                        "That needs a one-time ${info.sizeMb} MB download for ${if (lang == VoiceLang.EN) "English" else "Japanese"}.",
+                )
+            },
+            confirmButton = {
+                if (p == null) TextAction("Download", { vm.downloadModel(lang) })
+                else TextAction("Hide", { askModel = null })
+            },
+            dismissButton = { TextAction("Cancel", { askModel = null }) },
+        )
+        if (vm.voiceModelInstalled(lang) && p == null) askModel = null
+    }
+
+    if (creating) TaskEditor(vm, null, onDismiss = { creating = false })
+    editing?.let { t -> TaskEditor(vm, t, onDismiss = { editing = null }) }
+}
+
+private fun androidx.compose.foundation.lazy.LazyListScope.section(
+    title: String,
+    list: List<TaskEntity>,
+    color: Color,
+    onEdit: (TaskEntity) -> Unit,
+    onDone: (TaskEntity, Boolean) -> Unit,
+    onDelete: (TaskEntity) -> Unit,
+) {
+    if (list.isEmpty()) return
+    item(key = "h-$title") {
+        Text(title.uppercase(), color = color, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.sp, modifier = Modifier.padding(start = 4.dp, top = 16.dp, bottom = 6.dp))
+    }
+    items(list, key = { it.uuid }) { t -> TaskRow(t, { onEdit(t) }, { d -> onDone(t, d) }, { onDelete(t) }) }
+}
+
+@Composable
+private fun TaskRow(t: TaskEntity, onClick: () -> Unit, onDone: (Boolean) -> Unit, onDelete: () -> Unit) {
+    val c = L.colors
+    val state = rememberSwipeToDismissBoxState(confirmValueChange = { v ->
+        if (v != SwipeToDismissBoxValue.Settled) { onDelete(); true } else false
+    })
+    SwipeToDismissBox(
+        state = state,
+        backgroundContent = {
+            Box(
+                Modifier.fillMaxSize().padding(vertical = 3.dp).clip(RoundedCornerShape(14.dp)).background(c.danger).padding(horizontal = 20.dp),
+                contentAlignment = if (state.dismissDirection == SwipeToDismissBoxValue.StartToEnd) Alignment.CenterStart else Alignment.CenterEnd,
+            ) { Icon(Icons.Rounded.Delete, "Delete", tint = c.onDanger) }
+        },
+    ) {
+        val now = System.currentTimeMillis()
+        val overdue = !t.done && t.dueUtc != null && (if (t.dueHasTime) t.dueUtc < now else t.dueUtc < LocalDate.now().atStartOfDay(Fmt.zone).toInstant().toEpochMilli())
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(vertical = 3.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(c.sunken)
+                .clickable(onClick = onClick)
+                .padding(horizontal = 12.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier
+                    .size(26.dp)
+                    .clip(CircleShape)
+                    .background(if (t.done) c.accent else Color.Transparent)
+                    .border(2.dp, if (t.done) c.accent else c.borderStrong, CircleShape)
+                    .clickable { onDone(!t.done) },
+                contentAlignment = Alignment.Center,
+            ) { if (t.done) Icon(Icons.Rounded.Check, "Done", tint = c.onAccent, modifier = Modifier.size(16.dp)) }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    t.title, color = if (t.done) c.text3 else c.text, fontSize = 15.sp, fontWeight = FontWeight.Medium,
+                    textDecoration = if (t.done) TextDecoration.LineThrough else null, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                )
+                val due = t.dueUtc
+                if (due != null || t.notes.isNotBlank()) {
+                    Text(
+                        listOfNotNull(due?.let { Fmt.relative(it, t.dueHasTime) }, t.notes.takeIf { it.isNotBlank() }).joinToString(" · "),
+                        color = if (overdue) c.danger else c.text3, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            if (t.remindAtUtc != null && !t.done && t.remindAtUtc > System.currentTimeMillis()) {
+                Icon(Icons.Rounded.Notifications, "Reminder", tint = c.text3, modifier = Modifier.size(16.dp))
+            }
+        }
+    }
+}
+
+// =====================================================================================
+// Task editor
+// =====================================================================================
+
+private enum class RemindMode(val label: String) { NONE("None"), AT_DUE("At due time"), BEFORE_10("10 min before"), BEFORE_60("1 h before"), MORNING("Morning of, 9:00"), CUSTOM("Custom") }
+
+@Composable
+fun TaskEditor(vm: AppViewModel, task: TaskEntity?, onDismiss: () -> Unit) {
+    val c = L.colors
+    val zone = Fmt.zone
+    val ctx = LocalContext.current
+    val initialDue = task?.dueUtc?.let { LocalDateTime.ofInstant(Instant.ofEpochMilli(it), zone) }
+    var title by remember { mutableStateOf(task?.title.orEmpty()) }
+    var notes by remember { mutableStateOf(task?.notes.orEmpty()) }
+    var date by remember { mutableStateOf(initialDue?.toLocalDate()) }
+    var time by remember { mutableStateOf(if (task?.dueHasTime == true) initialDue?.toLocalTime() else null) }
+    var dueTouched by remember { mutableStateOf(task != null) }
+    var mode by remember {
+        mutableStateOf(
+            when {
+                task == null -> RemindMode.AT_DUE
+                task.remindAtUtc == null -> RemindMode.NONE
+                task.dueUtc == null -> RemindMode.CUSTOM
+                task.remindAtUtc == task.dueUtc -> RemindMode.AT_DUE
+                task.dueUtc - task.remindAtUtc == 600_000L -> RemindMode.BEFORE_10
+                task.dueUtc - task.remindAtUtc == 3_600_000L -> RemindMode.BEFORE_60
+                else -> RemindMode.CUSTOM
+            },
+        )
+    }
+    var pickDate by remember { mutableStateOf(false) }
+    var pickTime by remember { mutableStateOf(false) }
+
+    fun save() {
+        var t = title.trim()
+        var d = date
+        var tm = time
+        // Typed "dentist friday 3pm"? Understand it like the voice input does.
+        if (task == null && !dueTouched) {
+            val p = TaskParser.parse(t)
+            if (p.date != null && p.title.isNotBlank()) { t = p.title; d = p.date; tm = p.time }
+        }
+        if (t.isBlank()) { onDismiss(); return }
+        val due = d?.let { LocalDateTime.of(it, tm ?: LocalTime.of(9, 0)).atZone(zone).toInstant().toEpochMilli() }
+        val morning = d?.let { LocalDateTime.of(it, LocalTime.of(9, 0)).atZone(zone).toInstant().toEpochMilli() }
+        val remindAt = when {
+            due == null -> if (mode == RemindMode.CUSTOM) task?.remindAtUtc else null
+            mode == RemindMode.NONE -> null
+            mode == RemindMode.AT_DUE -> if (tm != null) due else morning
+            mode == RemindMode.BEFORE_10 -> due - 600_000L
+            mode == RemindMode.BEFORE_60 -> due - 3_600_000L
+            mode == RemindMode.MORNING -> morning
+            else -> task?.remindAtUtc
+        }
+        if (task == null) vm.addTask(t, due, tm != null, remindAt, notes)
+        else vm.updateTask(task.copy(title = t, notes = notes, dueUtc = due, dueHasTime = tm != null, remindAtUtc = remindAt))
+        onDismiss()
+    }
+
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = c.page, contentColor = c.text) {
+        Column(Modifier.fillMaxWidth().imePadding().padding(horizontal = 18.dp).padding(bottom = 24.dp)) {
+            PlainField(title, { title = it }, if (task == null) "What needs doing? (e.g. “gym tomorrow 7pm”)" else "Title", big = true)
+            PlainField(notes, { notes = it }, "Notes", singleLine = false)
+            Text("Due", color = c.text3, fontSize = 13.sp, modifier = Modifier.padding(start = 4.dp, top = 16.dp, bottom = 8.dp))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                val today = LocalDate.now()
+                Chip("No date", date == null, { date = null; time = null; dueTouched = true })
+                Chip("Today", date == today, { date = today; dueTouched = true })
+                Chip("Tomorrow", date == today.plusDays(1), { date = today.plusDays(1); dueTouched = true })
+                Chip(date?.takeIf { it != today && it != today.plusDays(1) }?.let { Fmt.date(it) } ?: "Pick date", date != null && date != today && date != today.plusDays(1), { pickDate = true })
+                if (date != null) {
+                    Chip(time?.let { Fmt.time(it) } ?: "Add time", time != null, { pickTime = true })
+                    if (time != null) Chip("No time", false, { time = null })
+                }
+            }
+            if (date != null || mode == RemindMode.CUSTOM) {
+                Text("Reminder", color = c.text3, fontSize = 13.sp, modifier = Modifier.padding(start = 4.dp, top = 16.dp, bottom = 8.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val modes = if (time != null) listOf(RemindMode.NONE, RemindMode.AT_DUE, RemindMode.BEFORE_10, RemindMode.BEFORE_60, RemindMode.MORNING)
+                    else listOf(RemindMode.NONE, RemindMode.MORNING)
+                    for (m in modes) Chip(m.label, mode == m || (time == null && m == RemindMode.MORNING && mode == RemindMode.AT_DUE), { mode = m })
+                    if (mode == RemindMode.CUSTOM && task?.remindAtUtc != null) Chip(Fmt.relative(task.remindAtUtc, true), true, {})
+                }
+            }
+            Spacer(Modifier.height(22.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                OledButton(if (task == null) "Add" else "Save", { save() }, modifier = Modifier.weight(1f))
+                if (task != null) SoftButton("Delete", { vm.deleteTask(task.uuid); onDismiss() }, icon = Icons.Rounded.Delete, color = c.danger, modifier = Modifier.height(44.dp))
+            }
+        }
+    }
+
+    if (pickDate) {
+        val state = rememberDatePickerState(initialSelectedDateMillis = (date ?: LocalDate.now()).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli())
+        DatePickerDialog(
+            onDismissRequest = { pickDate = false },
+            confirmButton = {
+                TextAction("OK", {
+                    state.selectedDateMillis?.let { date = Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate(); dueTouched = true }
+                    pickDate = false
+                })
+            },
+            dismissButton = { TextAction("Cancel", { pickDate = false }) },
+        ) { DatePicker(state) }
+    }
+    if (pickTime) {
+        val init = time ?: LocalTime.of(9, 0)
+        val state = rememberTimePickerState(init.hour, init.minute, DateFormat.is24HourFormat(ctx))
+        AlertDialog(
+            onDismissRequest = { pickTime = false },
+            containerColor = c.page,
+            text = { TimePicker(state) },
+            confirmButton = { TextAction("OK", { time = LocalTime.of(state.hour, state.minute); dueTouched = true; pickTime = false }) },
+            dismissButton = { TextAction("Cancel", { pickTime = false }) },
+        )
+    }
+}

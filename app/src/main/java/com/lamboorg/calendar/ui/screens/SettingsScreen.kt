@@ -1,0 +1,309 @@
+package com.lamboorg.calendar.ui.screens
+
+import android.Manifest
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings as AndroidSettings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.OpenInBrowser
+import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.lamboorg.calendar.BuildConfig
+import com.lamboorg.calendar.data.ThemeMode
+import com.lamboorg.calendar.data.VoiceEngine
+import com.lamboorg.calendar.data.VoiceLang
+import com.lamboorg.calendar.data.db.Source
+import com.lamboorg.calendar.reminders.Notifications
+import com.lamboorg.calendar.reminders.ReminderItem
+import com.lamboorg.calendar.speech.VoskModels
+import com.lamboorg.calendar.ui.AppViewModel
+import com.lamboorg.calendar.ui.Fmt
+import com.lamboorg.calendar.ui.SignInState
+import com.lamboorg.calendar.ui.components.Card
+import com.lamboorg.calendar.ui.components.ColorDot
+import com.lamboorg.calendar.ui.components.Divider
+import com.lamboorg.calendar.ui.components.LSwitch
+import com.lamboorg.calendar.ui.components.OledButton
+import com.lamboorg.calendar.ui.components.SectionTitle
+import com.lamboorg.calendar.ui.components.Segmented
+import com.lamboorg.calendar.ui.components.SettingRow
+import com.lamboorg.calendar.ui.components.SoftButton
+import com.lamboorg.calendar.ui.components.TextAction
+import com.lamboorg.calendar.ui.theme.L
+import com.lamboorg.calendar.update.UpdateState
+
+@Composable
+fun SettingsScreen(vm: AppViewModel) {
+    val c = L.colors
+    val ctx = LocalContext.current
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    val session by vm.session.collectAsStateWithLifecycle()
+    val signIn by vm.signIn.collectAsStateWithLifecycle()
+    val sync by vm.sync.collectAsStateWithLifecycle()
+    val calendars by vm.calendars.collectAsStateWithLifecycle()
+    val update by vm.update.collectAsStateWithLifecycle()
+    val models by vm.voiceModel.collectAsStateWithLifecycle()
+    var refresh by remember { mutableIntStateOf(0) } // re-read permission states after returning
+
+    fun open(url: String) = runCatching {
+        ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }.onFailure { vm.toast("No browser found to open the Proton sign-in page") }
+
+    val calendarPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
+        if (res.values.all { it }) vm.updateSettings { it.copy(mirrorToPhone = true) } else vm.toast("Calendar permission is needed to show events in the phone calendar")
+    }
+    val notifPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { refresh++ }
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 40.dp)) {
+        Text("SETTINGS", fontFamily = com.lamboorg.calendar.ui.theme.Michroma, fontSize = 17.sp, letterSpacing = 1.sp, color = c.text, modifier = Modifier.padding(start = 4.dp, top = 8.dp))
+
+        // ---- Proton
+        SectionTitle("Proton account")
+        Card {
+            val s = session
+            if (s == null) {
+                Column(Modifier.padding(16.dp)) {
+                    Text("Sign in to use your Proton Calendar here, end-to-end encrypted.", color = c.text2, fontSize = 14.sp)
+                    Text("You sign in on Proton's own page in your browser; this app never sees your password.", color = c.text3, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
+                    Spacer(Modifier.height(14.dp))
+                    when (val st = signIn) {
+                        is SignInState.Waiting -> {
+                            Text("Waiting for you to finish signing in in the browser…", color = c.text, fontSize = 14.sp)
+                            Spacer(Modifier.height(10.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                SoftButton("Open page again", { open(st.url) }, icon = Icons.Rounded.OpenInBrowser)
+                                SoftButton("Cancel", { vm.cancelSignIn() })
+                            }
+                        }
+                        SignInState.Starting -> Text("Starting…", color = c.text3)
+                        is SignInState.Failed -> {
+                            Text(st.message, color = c.danger, fontSize = 14.sp)
+                            Spacer(Modifier.height(10.dp))
+                            OledButton("Try again", { vm.startSignIn { open(it) } }, icon = Icons.Rounded.Lock)
+                        }
+                        SignInState.Idle -> OledButton("Sign in with Proton", { vm.startSignIn { open(it) } }, icon = Icons.Rounded.Lock, modifier = Modifier.fillMaxWidth())
+                    }
+                }
+            } else {
+                SettingRow(s.email ?: "Signed in", "Last sync: " + Fmt.ago(sync.lastSync) + (sync.error?.let { "\n$it" } ?: ""))
+                Divider()
+                Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SoftButton(if (sync.running) "Syncing…" else "Sync now", { vm.syncNow() }, icon = Icons.Rounded.Sync)
+                    SoftButton("Sign out", { vm.signOut() }, color = c.danger)
+                }
+            }
+        }
+
+        // ---- calendars
+        if (calendars.isNotEmpty()) {
+            SectionTitle("Calendars")
+            Card {
+                calendars.forEachIndexed { i, cal ->
+                    if (i > 0) Divider()
+                    SettingRow(
+                        cal.name,
+                        when {
+                            cal.source == Source.LOCAL -> "On this phone only"
+                            cal.writable -> "Proton · end-to-end encrypted"
+                            else -> "Proton · read-only"
+                        },
+                        leading = { ColorDot(Color(cal.color), 12.dp) },
+                        trailing = { LSwitch(cal.visible, { vm.setCalendarVisible(cal.id, it) }) },
+                    )
+                }
+            }
+        }
+
+        // ---- phone calendar
+        SectionTitle("Phone calendar")
+        Card {
+            SettingRow(
+                "Show events in the phone's calendar",
+                "Decrypted events are copied into Android's calendar so other apps and widgets see them. Read-only there; reminders still come from Lamboorg.",
+                trailing = {
+                    LSwitch(settings.mirrorToPhone, { on ->
+                        if (!on) vm.updateSettings { it.copy(mirrorToPhone = false) }
+                        else if (vm.g.phone.hasPermission()) vm.updateSettings { it.copy(mirrorToPhone = true) }
+                        else calendarPerm.launch(arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR))
+                    })
+                },
+            )
+        }
+
+        // ---- reminders
+        SectionTitle("Reminders")
+        Card {
+            val notifOk = refresh.let { Notifications.canPost(ctx) }
+            val exactOk = vm.g.reminders.exactAlarmsAllowed()
+            SettingRow(
+                "Notifications",
+                if (notifOk) "Allowed. Reminders are scheduled on the phone itself, so they work without Google services." else "Blocked: reminders can't show",
+                trailing = {
+                    if (!notifOk) TextAction("Allow", {
+                        if (Build.VERSION.SDK_INT >= 33) notifPerm.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        else ctx.startActivity(Intent(AndroidSettings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(AndroidSettings.EXTRA_APP_PACKAGE, ctx.packageName))
+                    })
+                },
+            )
+            if (!exactOk && Build.VERSION.SDK_INT >= 31) {
+                Divider()
+                SettingRow("Exact alarms", "Off: reminders may be a few minutes late", trailing = {
+                    TextAction("Fix", {
+                        runCatching { ctx.startActivity(Intent(AndroidSettings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${ctx.packageName}"))) }
+                    })
+                })
+            }
+            Divider()
+            SettingRow("Remind me about voice-added tasks", "At the time you said, or 9:00 if you only said a day", trailing = {
+                LSwitch(settings.taskReminderOnVoice, { v -> vm.updateSettings { it.copy(taskReminderOnVoice = v) } })
+            })
+            Divider()
+            SettingRow("Send a test notification", null, onClick = {
+                Notifications.show(ctx, ReminderItem("test:${System.currentTimeMillis()}", System.currentTimeMillis(), ReminderItem.KIND_EVENT, "", "Lamboorg Calendar", "Reminders work."))
+            })
+        }
+
+        // ---- voice
+        SectionTitle("Voice input")
+        Card {
+            SettingRow("Language", "English or Japanese", trailing = {
+                Segmented(listOf(VoiceLang.EN to "EN", VoiceLang.JA to "日本語"), settings.voiceLang, { v -> vm.updateSettings { it.copy(voiceLang = v) } })
+            })
+            Divider()
+            val systemOk = vm.speech.systemAvailable()
+            SettingRow(
+                "Recognition",
+                if (systemOk) "This phone has a speech service. Offline uses Vosk on-device." else "No speech service on this phone, so offline Vosk is used.",
+                trailing = {
+                    Segmented(
+                        listOf(VoiceEngine.AUTO to "Auto", VoiceEngine.SYSTEM to "Phone", VoiceEngine.OFFLINE to "Offline"),
+                        settings.voiceEngine, { v -> vm.updateSettings { it.copy(voiceEngine = v) } },
+                    )
+                },
+            )
+            for (lang in VoiceLang.entries) {
+                Divider()
+                val info = VoskModels.models.getValue(lang)
+                val p = models[lang]
+                val installed = vm.voiceModelInstalled(lang)
+                SettingRow(
+                    "Offline model · ${if (lang == VoiceLang.EN) "English" else "Japanese"}",
+                    when {
+                        p != null -> "Downloading… ${(p * 100).toInt()}%"
+                        installed -> "Installed"
+                        else -> "${info.sizeMb} MB download"
+                    },
+                    trailing = {
+                        when {
+                            p != null -> {}
+                            installed -> TextAction("Delete", { vm.deleteModel(lang) }, color = c.danger)
+                            else -> TextAction("Download", { vm.downloadModel(lang) })
+                        }
+                    },
+                )
+                if (p != null) LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), color = c.accent, trackColor = c.btnBg)
+            }
+        }
+
+        // ---- appearance
+        SectionTitle("Appearance")
+        Card {
+            SettingRow("Theme", null, trailing = {
+                Segmented(listOf(ThemeMode.SYSTEM to "Auto", ThemeMode.LIGHT to "Light", ThemeMode.DARK to "Dark"), settings.theme, { v -> vm.updateSettings { it.copy(theme = v) } })
+            })
+            Divider()
+            SettingRow("Week starts on Monday", null, trailing = {
+                LSwitch(settings.weekStartsMonday, { v -> vm.updateSettings { it.copy(weekStartsMonday = v) } })
+            })
+        }
+
+        // ---- to-do sync (next)
+        SectionTitle("To-do sync")
+        Card {
+            SettingRow(
+                "Sync to-dos between devices",
+                "Coming next: Proton Drive, Cloudflare, your own server or local network, end-to-end encrypted, with a merge that never overwrites.",
+            )
+        }
+
+        // ---- updates
+        SectionTitle("Updates")
+        Card {
+            SettingRow("Lamboorg Calendar ${BuildConfig.VERSION_NAME}", "Updates come from github.com/${BuildConfig.GITHUB_REPO}")
+            Divider()
+            SettingRow("Update automatically", "Checks twice a day on Wi-Fi and installs new versions", trailing = {
+                LSwitch(settings.autoUpdate, { v -> vm.updateSettings { it.copy(autoUpdate = v) } })
+            })
+            Divider()
+            val needPermission = {
+                vm.toast("Allow Lamboorg to install updates, then tap Install again")
+                vm.g.updater.openInstallPermissionSettings(ctx)
+            }
+            Column(Modifier.padding(16.dp)) {
+                when (val u = update) {
+                    UpdateState.Idle, UpdateState.UpToDate -> {
+                        if (u == UpdateState.UpToDate) Text("You're up to date.", color = c.text3, fontSize = 13.sp, modifier = Modifier.padding(bottom = 8.dp))
+                        SoftButton("Check for updates", { vm.checkUpdate() }, icon = Icons.Rounded.Sync)
+                    }
+                    UpdateState.Checking -> Text("Checking…", color = c.text3)
+                    is UpdateState.Available -> {
+                        Text("Version ${u.release.version} is available", color = c.text, fontSize = 15.sp)
+                        if (u.release.notes.isNotBlank()) Text(u.release.notes.take(400), color = c.text3, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
+                        Spacer(Modifier.height(10.dp))
+                        OledButton("Download and install", { vm.downloadAndInstall(u.release, needPermission) }, icon = Icons.Rounded.Download)
+                    }
+                    is UpdateState.Downloading -> {
+                        Text("Downloading ${u.release.version}… ${(u.progress * 100).toInt()}%", color = c.text2)
+                        LinearProgressIndicator(progress = { u.progress }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp), color = c.accent, trackColor = c.btnBg)
+                    }
+                    is UpdateState.ReadyToInstall -> {
+                        Text("Version ${u.release.version} is downloaded", color = c.text)
+                        Spacer(Modifier.height(10.dp))
+                        OledButton("Install", { vm.installDownloaded(u.file, needPermission) }, icon = Icons.Rounded.Download)
+                    }
+                    UpdateState.Installing -> Text("Installing… Android may ask you to confirm.", color = c.text2)
+                    is UpdateState.Failed -> {
+                        Text(u.message, color = c.danger, fontSize = 13.sp, modifier = Modifier.padding(bottom = 8.dp))
+                        SoftButton("Try again", { vm.checkUpdate() }, icon = Icons.Rounded.Sync)
+                    }
+                }
+            }
+        }
+
+        // ---- advanced
+        SectionTitle("Advanced")
+        Card {
+            SettingRow("Proton API", settings.apiBase)
+            Divider()
+            SettingRow("Open releases page", null, onClick = { open("https://github.com/${BuildConfig.GITHUB_REPO}/releases") })
+        }
+        Spacer(Modifier.height(24.dp))
+    }
+}

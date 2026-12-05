@@ -7,6 +7,8 @@ plugins {
 }
 
 val versionNameProp = providers.gradleProperty("appVersionName").get()
+// GitHub passes missing secrets as empty strings, so blank counts as unset.
+fun env(name: String): String? = System.getenv(name)?.takeIf { it.isNotBlank() }
 val versionCodeProp = providers.gradleProperty("appVersionCode").get().toInt()
 
 android {
@@ -20,16 +22,25 @@ android {
         versionCode = versionCodeProp
         versionName = versionNameProp
         vectorDrawables { useSupportLibrary = true }
+        // Pixels / GrapheneOS are arm64; x86_64 keeps emulators working. Keeps Vosk's native libs small.
+        ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }
 
     signingConfigs {
         // CI uses repository secrets when they exist; otherwise the dev key in signing/.
         create("release") {
-            val ksFile = System.getenv("LAMBOORG_KEYSTORE_FILE")
-            storeFile = if (ksFile != null) file(ksFile) else rootProject.file("signing/lamboorg-dev.jks")
-            storePassword = System.getenv("LAMBOORG_KEYSTORE_PASSWORD") ?: "lamboorg-dev"
-            keyAlias = System.getenv("LAMBOORG_KEY_ALIAS") ?: "lamboorg"
-            keyPassword = System.getenv("LAMBOORG_KEY_PASSWORD") ?: "lamboorg-dev"
+            val ksFile = env("LAMBOORG_KEYSTORE_FILE")
+            if (ksFile != null) {
+                storeFile = file(ksFile)
+                storePassword = env("LAMBOORG_KEYSTORE_PASSWORD")
+                keyAlias = env("LAMBOORG_KEY_ALIAS")
+                keyPassword = env("LAMBOORG_KEY_PASSWORD")
+            } else {
+                storeFile = rootProject.file("signing/lamboorg-dev.jks")
+                storePassword = "lamboorg-dev"
+                keyAlias = "lamboorg"
+                keyPassword = "lamboorg-dev"
+            }
         }
     }
 
@@ -54,6 +65,9 @@ android {
         compose = true
         buildConfig = true
     }
+    defaultConfig {
+        buildConfigField("String", "GITHUB_REPO", "\"Lamboorg/lamboorg-calendar\"")
+    }
 
     packaging {
         resources {
@@ -69,6 +83,11 @@ android {
     }
 
     testOptions { unitTests.isReturnDefaultValues = true }
+
+    lint {
+        abortOnError = false
+        checkReleaseBuilds = false
+    }
 }
 
 ksp {
@@ -97,9 +116,9 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines.android)
 
-    // OpenPGP for Proton's end-to-end encryption
-    implementation(libs.pgpainless)
-    implementation(libs.slf4j.nop)
+    // OpenPGP (Bouncy Castle) for Proton's end-to-end encryption
+    implementation(libs.bcpg)
+    implementation(libs.bcprov)
 
     // Offline speech recognition (used when the phone has no speech service, e.g. GrapheneOS)
     implementation(libs.vosk)

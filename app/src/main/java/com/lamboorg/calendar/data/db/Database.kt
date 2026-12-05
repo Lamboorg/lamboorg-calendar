@@ -1,0 +1,127 @@
+package com.lamboorg.calendar.data.db
+
+import android.content.Context
+import androidx.room.Dao
+import androidx.room.Database
+import androidx.room.Delete
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Room
+import androidx.room.RoomDatabase
+import androidx.room.Upsert
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface CalendarDao {
+    @Query("SELECT * FROM calendars ORDER BY sortOrder, name")
+    fun observeAll(): Flow<List<CalendarEntity>>
+
+    @Query("SELECT * FROM calendars ORDER BY sortOrder, name")
+    suspend fun all(): List<CalendarEntity>
+
+    @Query("SELECT * FROM calendars WHERE id = :id")
+    suspend fun get(id: String): CalendarEntity?
+
+    @Upsert
+    suspend fun upsert(cal: CalendarEntity)
+
+    @Query("UPDATE calendars SET visible = :visible WHERE id = :id")
+    suspend fun setVisible(id: String, visible: Boolean)
+
+    @Query("DELETE FROM calendars WHERE id = :id")
+    suspend fun delete(id: String)
+
+    @Query("DELETE FROM calendars WHERE source = :source")
+    suspend fun deleteBySource(source: String)
+}
+
+@Dao
+interface EventDao {
+    @Query("SELECT * FROM events WHERE pending != 3")
+    fun observeAll(): Flow<List<EventEntity>>
+
+    @Query("SELECT * FROM events WHERE pending != 3")
+    suspend fun allVisible(): List<EventEntity>
+
+    @Query("SELECT * FROM events WHERE calendarId = :calendarId")
+    suspend fun byCalendar(calendarId: String): List<EventEntity>
+
+    @Query("SELECT * FROM events WHERE pending != 0")
+    suspend fun pendingOps(): List<EventEntity>
+
+    @Query("SELECT * FROM events WHERE id = :id")
+    suspend fun get(id: String): EventEntity?
+
+    @Upsert
+    suspend fun upsert(e: EventEntity)
+
+    @Upsert
+    suspend fun upsertAll(list: List<EventEntity>)
+
+    @Query("DELETE FROM events WHERE id = :id")
+    suspend fun delete(id: String)
+
+    @Query("DELETE FROM events WHERE id IN (:ids)")
+    suspend fun deleteIds(ids: List<String>)
+
+    @Query("DELETE FROM events WHERE calendarId = :calendarId")
+    suspend fun deleteByCalendar(calendarId: String)
+}
+
+@Dao
+interface TaskDao {
+    @Query("SELECT * FROM tasks WHERE deleted = 0 ORDER BY done, CASE WHEN dueUtc IS NULL THEN 1 ELSE 0 END, dueUtc, createdAt")
+    fun observeActive(): Flow<List<TaskEntity>>
+
+    @Query("SELECT * FROM tasks")
+    suspend fun allIncludingDeleted(): List<TaskEntity>
+
+    @Query("SELECT * FROM tasks WHERE deleted = 0")
+    suspend fun active(): List<TaskEntity>
+
+    @Query("SELECT * FROM tasks WHERE uuid = :uuid")
+    suspend fun get(uuid: String): TaskEntity?
+
+    @Upsert
+    suspend fun upsert(t: TaskEntity)
+
+    @Upsert
+    suspend fun upsertAll(list: List<TaskEntity>)
+
+    /** Tombstones older than [before] are safe to forget once every device has synced past them. */
+    @Query("DELETE FROM tasks WHERE deleted = 1 AND deletedAt < :before")
+    suspend fun purgeTombstones(before: Long)
+}
+
+@Dao
+interface SnoozeDao {
+    @Query("SELECT * FROM snoozes ORDER BY at")
+    suspend fun all(): List<SnoozeEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun put(s: SnoozeEntity)
+
+    @Delete
+    suspend fun remove(s: SnoozeEntity)
+
+    @Query("DELETE FROM snoozes WHERE `key` = :key")
+    suspend fun removeKey(key: String)
+}
+
+@Database(
+    entities = [CalendarEntity::class, EventEntity::class, TaskEntity::class, SnoozeEntity::class],
+    version = 1,
+    exportSchema = true,
+)
+abstract class AppDatabase : RoomDatabase() {
+    abstract fun calendars(): CalendarDao
+    abstract fun events(): EventDao
+    abstract fun tasks(): TaskDao
+    abstract fun snoozes(): SnoozeDao
+
+    companion object {
+        fun create(context: Context): AppDatabase =
+            Room.databaseBuilder(context, AppDatabase::class.java, "lamboorg.db").build()
+    }
+}

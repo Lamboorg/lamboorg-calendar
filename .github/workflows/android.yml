@@ -44,6 +44,16 @@ jobs:
           LAMBOORG_KEY_PASSWORD: ${{ secrets.LAMBOORG_KEY_PASSWORD }}
         run: ./gradlew --no-daemon testDebugUnitTest assembleRelease
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: OpenPGP interop check against openpgp.js (what Proton uses)
+        working-directory: tools/pgp-interop
+        run: |
+          npm ci
+          node verify-app-output.mjs ../../app/src/test/resources/proton-vectors.json ../../app/build/pgp-interop/app-out.json
+
       - name: Rename APK
         id: apk
         run: |
