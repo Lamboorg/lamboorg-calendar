@@ -48,7 +48,7 @@ data class ProtonSession(
     val email: String? = null,
 )
 
-class ProtonException(val code: Int, val httpStatus: Int, message: String) : IOException(message)
+class ProtonException(val code: Int, val httpStatus: Int, message: String, val body: JsonObject? = null) : IOException(message)
 class AuthRequiredException(message: String = "Sign in to Proton again") : IOException(message)
 
 class SessionStore(private val secure: SecureStore) {
@@ -134,12 +134,12 @@ class ProtonApi(private val baseUrl: () -> String, private val sessions: Session
                 (r.status == 429 || r.status == 503) && attempt <= 3 -> delay(2000L * attempt)
                 r.status in 200..299 -> {
                     val code = r.body.int("Code") ?: 1000
-                    if (code != 1000 && code != 1001) throw ProtonException(code, r.status, r.body.str("Error") ?: "Proton error $code")
+                    if (code != 1000 && code != 1001) throw ProtonException(code, r.status, r.body.str("Error") ?: "Proton error $code", r.body)
                     return r.body
                 }
                 else -> {
                     val code = r.body.int("Code") ?: 0
-                    throw ProtonException(code, r.status, r.body.str("Error") ?: "HTTP ${r.status} on $path")
+                    throw ProtonException(code, r.status, r.body.str("Error") ?: "HTTP ${r.status} on $path", r.body)
                 }
             }
         }

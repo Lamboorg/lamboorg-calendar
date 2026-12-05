@@ -67,6 +67,11 @@ class ProtonKeyring(private val api: ProtonApi, private val sessions: SessionSto
         return addresses[addressId] ?: throw ProtonException(0, 0, "No usable key for address $addressId")
     }
 
+    suspend fun addressEmail(addressId: String): String? {
+        if (addresses.isEmpty()) loadAddresses()
+        return addressEmails[addressId]
+    }
+
     suspend fun addressIds(): Set<String> {
         if (addresses.isEmpty()) loadAddresses()
         return addresses.keys

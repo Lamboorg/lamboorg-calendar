@@ -14,7 +14,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.IOException
 
-enum class SyncMethod { OFF, WEBDAV, SERVER, FILE }
+enum class SyncMethod { OFF, PROTON_DRIVE, WEBDAV, SERVER, FILE }
 
 data class TaskSyncConfig(
     val method: SyncMethod = SyncMethod.OFF,
@@ -72,6 +72,7 @@ class TaskSync(private val g: AppGraph) {
             SyncMethod.WEBDAV -> HttpFileBackend.webDav(g.api.http, c.url.trim(), c.user.trim(), secret)
             SyncMethod.SERVER -> HttpFileBackend.server(g.api.http, c.url.trim(), secret)
             SyncMethod.FILE -> if (c.fileUri.isEmpty()) null else DocumentFileBackend(g.context, Uri.parse(c.fileUri))
+            SyncMethod.PROTON_DRIVE -> ProtonDriveBackend(g)
         }
     }
 

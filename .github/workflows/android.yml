@@ -53,6 +53,7 @@ jobs:
         run: |
           npm ci
           node verify-app-output.mjs ../../app/src/test/resources/proton-vectors.json ../../app/build/pgp-interop/app-out.json
+          node verify-drive.mjs ../../app/build/pgp-interop/drive-out.json
 
       - name: Rename APK
         id: apk

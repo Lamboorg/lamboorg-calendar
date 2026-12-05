@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalLayoutApi::class)
+
 package com.lamboorg.calendar.ui.screens
 
 import android.app.Activity
@@ -9,6 +11,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -60,7 +64,6 @@ import com.lamboorg.calendar.ui.components.IconBtn
 import com.lamboorg.calendar.ui.components.LSwitch
 import com.lamboorg.calendar.ui.components.OledButton
 import com.lamboorg.calendar.ui.components.PlainField
-import com.lamboorg.calendar.ui.components.Segmented
 import com.lamboorg.calendar.ui.components.SettingRow
 import com.lamboorg.calendar.ui.components.SoftButton
 import com.lamboorg.calendar.ui.components.TextAction
@@ -183,6 +186,7 @@ fun TaskSyncCard(vm: AppViewModel) {
     val cfg by vm.taskSyncConfig.collectAsStateWithLifecycle()
     val st by vm.taskSyncState.collectAsStateWithLifecycle()
     val peers by vm.lanPeers.collectAsStateWithLifecycle()
+    val signedIn = vm.session.collectAsStateWithLifecycle().value != null
     var tick by remember { mutableIntStateOf(0) }
     val hasPass = tick.let { vm.g.taskSync.hasPassphrase() }
     var editPass by remember { mutableStateOf(false) }
@@ -214,12 +218,25 @@ fun TaskSyncCard(vm: AppViewModel) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
             Text("Sync through", color = c.text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
             Spacer(Modifier.height(8.dp))
-            Segmented(
-                listOf(SyncMethod.OFF to "Off", SyncMethod.WEBDAV to "WebDAV", SyncMethod.SERVER to "Server", SyncMethod.FILE to "File"),
-                cfg.method,
-                { m -> vm.updateTaskSync { it.copy(method = m) } },
-            )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(
+                    SyncMethod.OFF to "Off", SyncMethod.PROTON_DRIVE to "Proton Drive", SyncMethod.WEBDAV to "WebDAV",
+                    SyncMethod.SERVER to "Server", SyncMethod.FILE to "File",
+                ).forEach { (m, label) ->
+                    com.lamboorg.calendar.ui.components.Chip(label, cfg.method == m, {
+                        vm.updateTaskSync { it.copy(method = m) }
+                        if (m == SyncMethod.PROTON_DRIVE && signedIn) vm.syncTasksNow()
+                    })
+                }
+            }
             when (cfg.method) {
+                SyncMethod.PROTON_DRIVE -> {
+                    Text(
+                        if (signedIn) "Uses your Proton sign-in. The file goes to My files › Lamboorg › lamboorg-tasks.lmb, encrypted twice: by Proton and by your passphrase."
+                        else "Sign in to Proton above first. Then your to-dos sync through your own Proton Drive.",
+                        color = if (signedIn) c.text3 else c.danger, fontSize = 12.sp, modifier = Modifier.padding(top = 10.dp),
+                    )
+                }
                 SyncMethod.WEBDAV, SyncMethod.SERVER -> {
                     val dav = cfg.method == SyncMethod.WEBDAV
                     Text(
