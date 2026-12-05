@@ -112,7 +112,7 @@ interface SnoozeDao {
 @Database(
     entities = [CalendarEntity::class, EventEntity::class, TaskEntity::class, SnoozeEntity::class],
     version = 1,
-    exportSchema = true,
+    exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun calendars(): CalendarDao
