@@ -1,13 +1,9 @@
 package com.lamboorg.calendar.ui.screens
 
-import android.annotation.SuppressLint
+import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
-import android.webkit.JavascriptInterface
-import android.webkit.WebResourceRequest
-import android.webkit.WebView
-import android.webkit.WebViewClient
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -35,6 +31,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -52,14 +49,12 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lamboorg.calendar.tasks.sync.SyncMethod
 import com.lamboorg.calendar.ui.AppViewModel
 import com.lamboorg.calendar.ui.Fmt
 import com.lamboorg.calendar.ui.SignInState
+import com.lamboorg.calendar.ui.VerificationActivity
 import com.lamboorg.calendar.ui.components.Divider
 import com.lamboorg.calendar.ui.components.IconBtn
 import com.lamboorg.calendar.ui.components.LSwitch
@@ -113,7 +108,7 @@ fun ProtonSignIn(vm: AppViewModel, state: SignInState) {
                 SoftButton("Cancel", { vm.cancelSignIn() })
             }
             is SignInState.HumanVerification -> {
-                Text("Proton wants to check you're human. Finish the check in the window that opened.", color = c.text2, fontSize = 14.sp)
+                Text("Proton wants to check you're human. Finish the puzzle in the window that opened.", color = c.text2, fontSize = 14.sp)
                 Spacer(Modifier.height(10.dp))
                 SoftButton("Cancel", { vm.cancelSignIn() })
             }
@@ -137,8 +132,16 @@ fun ProtonSignIn(vm: AppViewModel, state: SignInState) {
         }
     }
 
-    if (state is SignInState.HumanVerification) {
-        HumanVerificationDialog(state.url, onToken = { token, type -> vm.submitVerification(token, type) }, onDismiss = { vm.cancelSignIn() })
+    // Proton's puzzle opens full screen; its result token comes back here.
+    val verify = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        val token = res.data?.getStringExtra(VerificationActivity.EXTRA_TOKEN)
+        if (res.resultCode == Activity.RESULT_OK && token != null) {
+            vm.submitVerification(token, res.data?.getStringExtra(VerificationActivity.EXTRA_TYPE) ?: "captcha")
+        } else vm.cancelSignIn()
+    }
+    val ctx = LocalContext.current
+    LaunchedEffect(state) {
+        if (state is SignInState.HumanVerification) verify.launch(VerificationActivity.intent(ctx, state.url))
     }
 }
 
@@ -167,64 +170,6 @@ fun SecretField(value: String, onChange: (String) -> Unit, placeholder: String, 
         ),
         modifier = Modifier.fillMaxWidth(),
     )
-}
-
-private const val HV_LISTENER = """
-window.addEventListener('message', function (e) {
-  if (!/^https:\/\/([a-z0-9-]+\.)*(proton\.me|protonmail\.com)$/.test(e.origin)) return;
-  var d = e.data;
-  if (typeof d === 'string') { try { d = JSON.parse(d); } catch (x) { return; } }
-  if (!d) return;
-  if (d.type === 'pm_captcha' && d.token) { LamboorgHV.onToken(String(d.token), 'captcha'); }
-  else if (d.type === 'HUMAN_VERIFICATION_SUCCESS' && d.payload && d.payload.token) {
-    LamboorgHV.onToken(String(d.payload.token), String(d.payload.type || 'captcha'));
-  }
-});
-"""
-
-private fun isProtonHost(host: String?): Boolean =
-    host != null && (host == "proton.me" || host.endsWith(".proton.me") || host == "protonmail.com" || host.endsWith(".protonmail.com"))
-
-/** Proton's own verification page (captcha, email or SMS code) in a locked-down WebView. */
-@SuppressLint("SetJavaScriptEnabled")
-@Composable
-fun HumanVerificationDialog(url: String, onToken: (String, String) -> Unit, onDismiss: () -> Unit) {
-    val c = L.colors
-    val currentOnToken by rememberUpdatedState(onToken)
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        Column(Modifier.fillMaxSize().background(c.page).statusBarsPadding().navigationBarsPadding()) {
-            Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                IconBtn(Icons.Rounded.Close, "Close", onDismiss)
-                Text("Proton verification", color = c.text, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
-            }
-            AndroidView(
-                factory = { ctx ->
-                    WebView(ctx).apply {
-                        settings.javaScriptEnabled = true
-                        settings.domStorageEnabled = true
-                        settings.allowFileAccess = false
-                        settings.allowContentAccess = false
-                        addJavascriptInterface(object {
-                            @JavascriptInterface
-                            fun onToken(token: String, type: String) {
-                                post { currentOnToken(token, type) }
-                            }
-                        }, "LamboorgHV")
-                        webViewClient = object : WebViewClient() {
-                            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
-                                !(request.url.scheme == "https" && isProtonHost(request.url.host))
-
-                            override fun onPageFinished(view: WebView, url: String?) {
-                                view.evaluateJavascript(HV_LISTENER, null)
-                            }
-                        }
-                        loadUrl(url)
-                    }
-                },
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-            )
-        }
-    }
 }
 
 // =====================================================================================
