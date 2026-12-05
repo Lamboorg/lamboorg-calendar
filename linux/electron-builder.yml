@@ -1,0 +1,33 @@
+appId: com.lamboorg.calendar
+productName: Lamboorg Calendar
+copyright: Copyright © 2026 Lamboorg
+
+directories:
+  buildResources: resources
+  output: dist
+
+files:
+  - out/**
+  - package.json
+
+linux:
+  target:
+    - AppImage
+  executableName: lamboorg-calendar
+  maintainer: Lamboorg <lamboorg@users.noreply.github.com>
+  vendor: Lamboorg
+  icon: resources/icons
+  category: Office
+  synopsis: Projects, to-dos and Proton Calendar
+  description: Projects with progress, to-dos and Proton Calendar, synced end-to-end encrypted with Lamboorg Calendar on Android.
+  desktop:
+    entry:
+      Name: Lamboorg Calendar
+      Comment: Projects, to-dos and Proton Calendar
+      StartupWMClass: lamboorg-calendar
+      Keywords: calendar;todo;tasks;projects;proton;
+
+appImage:
+  artifactName: Lamboorg-Calendar-${version}-${arch}.${ext}
+
+publish: null

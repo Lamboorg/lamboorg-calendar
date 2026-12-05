@@ -1,0 +1,99 @@
+/*
+ * LIGHT: pure white page, soft gray chrome (sidebar + title bar),
+ * OLED-black glossy controls. Think Anti-Venom.
+ */
+:root[data-theme='light'] {
+  color-scheme: light;
+
+  /* surfaces */
+  --page: #ffffff;
+  --chrome: #f0f0f1;
+  --chrome-hover: rgba(0, 0, 0, 0.055);
+  --surface: #ffffff;
+  --surface-sunken: #f4f4f5;
+  --surface-raised: #ffffff;
+  --overlay: rgba(255, 255, 255, 0.72);
+  --backdrop: rgba(10, 10, 12, 0.28);
+
+  /* text */
+  --text: #0b0b0c;
+  --text-2: #4d4d53;
+  --text-3: #8a8a91;
+  --text-on-chrome: #5b5b61;
+
+  /* lines */
+  --border: #ececee;
+  --border-strong: #d9d9dd;
+
+  /* states */
+  --hover: rgba(0, 0, 0, 0.04);
+  --hover-strong: rgba(0, 0, 0, 0.07);
+  --selected: #f1f1f2;
+  --selected-ring: rgba(0, 0, 0, 0.08);
+  --focus-ring: #000000;
+
+  /* accent = OLED black */
+  --accent: #000000;
+  --accent-hover: #1b1b1d;
+  --on-accent: #ffffff;
+  --accent-gloss: linear-gradient(180deg, rgba(255, 255, 255, 0.17) 0%, rgba(255, 255, 255, 0.04) 46%, rgba(255, 255, 255, 0) 50%);
+  --accent-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 1px 2px rgba(0, 0, 0, 0.28), 0 6px 16px -8px rgba(0, 0, 0, 0.55);
+  --accent-sweep: rgba(255, 255, 255, 0.22);
+
+  /* secondary buttons */
+  --btn-bg: #f2f2f3;
+  --btn-hover: #e8e8ea;
+  --btn-fg: #0b0b0c;
+  --btn-border: transparent;
+
+  /* sidebar */
+  --nav-fg: #6a6a71;
+  --nav-hover: rgba(0, 0, 0, 0.06);
+  --nav-active-bg: #000000;
+  --nav-active-fg: #ffffff;
+  --nav-indicator-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 6px 14px -6px rgba(0, 0, 0, 0.55);
+
+  /* tabs */
+  --tab-fg: #77777e;
+  --tab-hover: rgba(0, 0, 0, 0.05);
+  --tab-sep: #d6d6da;
+
+  /* tiles + icons */
+  --tile-bg: #f3f3f4;
+  --tile-fg: #2a2a2e;
+  --tile-folder-bg: #0b0b0c;
+  --tile-folder-fg: #ffffff;
+  --tile-folder-gloss: linear-gradient(160deg, rgba(255, 255, 255, 0.2), rgba(255, 255, 255, 0) 55%);
+  --icon: #4d4d53;
+  --icon-folder: #0b0b0c;
+
+  /* popovers */
+  --menu-border: #e7e7ea;
+  --shadow-menu: 0 18px 50px -12px rgba(0, 0, 0, 0.22), 0 4px 12px rgba(0, 0, 0, 0.06);
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.03);
+  --tooltip-bg: #000000;
+  --tooltip-fg: #ffffff;
+  --toast-bg: #000000;
+  --toast-fg: #ffffff;
+  --toast-muted: rgba(255, 255, 255, 0.6);
+
+  /* misc */
+  --pill-bg: #f4f4f5;
+  --pill-fg: #2b2b2f;
+  --winbtn-bg: rgba(0, 0, 0, 0.07);
+  --winbtn-hover: rgba(0, 0, 0, 0.13);
+  --scrollbar: rgba(0, 0, 0, 0.16);
+  --scrollbar-hover: rgba(0, 0, 0, 0.3);
+  --skeleton: #f0f0f1;
+  --skeleton-shine: #fafafa;
+  --blob: #f4f4f5;
+  --meter-track: #ececee;
+  --meter-fill: #000000;
+
+  --danger: #d92d43;
+  --danger-hover: #c0223a;
+  --on-danger: #ffffff;
+  --ok: #138a5e;
+  --warn-bg: #fff4d6;
+  --warn-fg: #7a5200;
+}

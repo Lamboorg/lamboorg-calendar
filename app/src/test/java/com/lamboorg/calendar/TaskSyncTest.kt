@@ -93,4 +93,18 @@ class TaskSyncTest {
         val old = TaskDoc.decode("""{"format":"lamboorg-tasks","version":1,"tasks":[{"uuid":"a","title":"x","createdAt":1,"updatedAt":1,"doneChangedAt":1}]}""".toByteArray())
         assertEquals(null, old.tasks.single().projectId)
     }
+
+    /** File written by the Linux app (linux/test/sync.test.ts) must open on Android. */
+    @Test fun readsLinuxFile() {
+        val blob = javaClass.getResource("/linux-sync-vector.lmb")!!.readBytes()
+        val h = SyncCrypto.header(blob)
+        assertEquals(1000, h.iterations)
+        val doc = TaskDoc.decode(SyncCrypto.decrypt(blob, SyncCrypto.deriveKey("interop passphrase ü 日本", h)))
+        val task = doc.tasks.single()
+        assertEquals("From Linux 歯医者", task.title)
+        assertEquals("line1\nline2", task.notes)
+        assertEquals("p1", task.projectId)
+        assertTrue(task.dueHasTime)
+        assertEquals(0xFF3D9BFF.toInt(), doc.projects.single().color)
+    }
 }

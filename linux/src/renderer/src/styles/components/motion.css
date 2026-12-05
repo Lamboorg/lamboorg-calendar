@@ -1,0 +1,153 @@
+/* Keyframes. The "symbiote" ones overshoot and ooze into place. */
+
+@keyframes symbiote-in {
+  0% {
+    transform: scale(0.35, 0.2);
+    border-radius: 50%;
+    opacity: 0;
+  }
+  55% {
+    transform: scale(1.12, 0.92);
+    border-radius: 16px 10px 18px 12px;
+    opacity: 1;
+  }
+  80% {
+    transform: scale(0.96, 1.06);
+  }
+  100% {
+    transform: scale(1);
+    border-radius: 13px;
+  }
+}
+
+@keyframes fang-in {
+  0% {
+    transform: scaleY(0);
+  }
+  60% {
+    transform: scaleY(1.3);
+  }
+  100% {
+    transform: scaleY(1);
+  }
+}
+
+@keyframes drip {
+  0% {
+    transform: scaleY(0.2);
+    opacity: 0;
+  }
+  100% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+@keyframes blob-morph {
+  0%,
+  100% {
+    border-radius: 42% 58% 60% 40% / 45% 45% 55% 55%;
+    transform: rotate(0deg) scale(1);
+  }
+  33% {
+    border-radius: 60% 40% 35% 65% / 55% 60% 40% 45%;
+    transform: rotate(120deg) scale(0.86);
+  }
+  66% {
+    border-radius: 35% 65% 55% 45% / 40% 35% 65% 60%;
+    transform: rotate(240deg) scale(1.06);
+  }
+}
+
+@keyframes blob-float {
+  0%,
+  100% {
+    transform: rotate(0deg) scale(1);
+  }
+  50% {
+    transform: rotate(8deg) scale(1.05);
+  }
+}
+
+@keyframes breathe {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.06);
+  }
+}
+
+@keyframes sheen {
+  from {
+    transform: translateX(-120%);
+  }
+  to {
+    transform: translateX(120%);
+  }
+}
+
+@keyframes shimmer {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    scale: 0.94;
+  }
+}
+
+@keyframes menu-in {
+  from {
+    opacity: 0;
+    scale: 0.96;
+    translate: 0 -4px;
+  }
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    translate: 0 12px;
+    scale: 0.96;
+  }
+}
+
+@keyframes tip-in-right {
+  from {
+    opacity: 0;
+    translate: -6px 0;
+    scale: 0.9;
+  }
+}
+
+@keyframes tip-in-down {
+  from {
+    opacity: 0;
+    translate: 0 -4px;
+    scale: 0.92;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+  }
+}

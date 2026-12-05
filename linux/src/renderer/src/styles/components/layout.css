@@ -1,0 +1,51 @@
+/* App frame: title bar on top, chrome "L" (title bar + sidebar) around the page. */
+.app {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: var(--chrome);
+}
+
+.body {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+
+.page {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  background: var(--page);
+  border-top-left-radius: var(--page-radius);
+  overflow: hidden;
+}
+
+.page--gate {
+  border-radius: var(--page-radius) var(--page-radius) 0 0;
+}
+
+/* every tab is mounted; only the active one is visible */
+.tabpane {
+  position: absolute;
+  inset: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.tabpane.is-active {
+  visibility: visible;
+  pointer-events: auto;
+}
+
+.view {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.view--scroll {
+  overflow-y: auto;
+}

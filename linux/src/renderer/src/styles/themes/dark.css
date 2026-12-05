@@ -1,0 +1,99 @@
+/*
+ * DARK: true-black page for OLED, near-black chrome, gray surfaces and
+ * silver glossy controls. The symbiote look.
+ */
+:root[data-theme='dark'] {
+  color-scheme: dark;
+
+  /* surfaces */
+  --page: #000000;
+  --chrome: #0d0d0e;
+  --chrome-hover: rgba(255, 255, 255, 0.06);
+  --surface: #0a0a0b;
+  --surface-sunken: #141416;
+  --surface-raised: #141416;
+  --overlay: rgba(0, 0, 0, 0.7);
+  --backdrop: rgba(0, 0, 0, 0.6);
+
+  /* text */
+  --text: #f4f4f5;
+  --text-2: #a8a8af;
+  --text-3: #6d6d74;
+  --text-on-chrome: #8d8d94;
+
+  /* lines */
+  --border: #1c1c1f;
+  --border-strong: #2c2c30;
+
+  /* states */
+  --hover: rgba(255, 255, 255, 0.045);
+  --hover-strong: rgba(255, 255, 255, 0.08);
+  --selected: #151517;
+  --selected-ring: rgba(255, 255, 255, 0.09);
+  --focus-ring: #ffffff;
+
+  /* accent = silver */
+  --accent: #e9e9eb;
+  --accent-hover: #ffffff;
+  --on-accent: #000000;
+  --accent-gloss: linear-gradient(180deg, rgba(255, 255, 255, 0.95) 0%, rgba(255, 255, 255, 0.35) 48%, rgba(255, 255, 255, 0) 52%);
+  --accent-shadow: inset 0 -1px 0 rgba(0, 0, 0, 0.18), 0 0 0 1px rgba(255, 255, 255, 0.08), 0 8px 22px -10px rgba(255, 255, 255, 0.4);
+  --accent-sweep: rgba(255, 255, 255, 0.85);
+
+  /* secondary buttons = gray on black */
+  --btn-bg: #1a1a1d;
+  --btn-hover: #242428;
+  --btn-fg: #f1f1f2;
+  --btn-border: rgba(255, 255, 255, 0.06);
+
+  /* sidebar */
+  --nav-fg: #7b7b83;
+  --nav-hover: rgba(255, 255, 255, 0.06);
+  --nav-active-bg: #1f1f23;
+  --nav-active-fg: #ffffff;
+  --nav-indicator-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 0 0 1px rgba(255, 255, 255, 0.06);
+
+  /* tabs */
+  --tab-fg: #75757c;
+  --tab-hover: rgba(255, 255, 255, 0.05);
+  --tab-sep: #26262a;
+
+  /* tiles + icons */
+  --tile-bg: #141416;
+  --tile-fg: #c9c9cf;
+  --tile-folder-bg: #202024;
+  --tile-folder-fg: #ffffff;
+  --tile-folder-gloss: linear-gradient(160deg, rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0) 55%);
+  --icon: #a8a8af;
+  --icon-folder: #f4f4f5;
+
+  /* popovers */
+  --menu-border: #232327;
+  --shadow-menu: 0 22px 60px -12px rgba(0, 0, 0, 0.9), 0 0 0 1px rgba(255, 255, 255, 0.02);
+  --shadow-card: none;
+  --tooltip-bg: #f2f2f3;
+  --tooltip-fg: #000000;
+  --toast-bg: #f2f2f3;
+  --toast-fg: #000000;
+  --toast-muted: rgba(0, 0, 0, 0.55);
+
+  /* misc */
+  --pill-bg: #111113;
+  --pill-fg: #d4d4d8;
+  --winbtn-bg: rgba(255, 255, 255, 0.07);
+  --winbtn-hover: rgba(255, 255, 255, 0.14);
+  --scrollbar: rgba(255, 255, 255, 0.14);
+  --scrollbar-hover: rgba(255, 255, 255, 0.28);
+  --skeleton: #111113;
+  --skeleton-shine: #1a1a1d;
+  --blob: #111113;
+  --meter-track: #1c1c1f;
+  --meter-fill: #e9e9eb;
+
+  --danger: #ff5a6a;
+  --danger-hover: #ff7584;
+  --on-danger: #000000;
+  --ok: #3ddc97;
+  --warn-bg: #2a2110;
+  --warn-fg: #f5c46b;
+}

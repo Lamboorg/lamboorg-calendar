@@ -1,0 +1,51 @@
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal);
+  display: grid;
+  place-items: center;
+  background: var(--backdrop);
+  backdrop-filter: blur(4px);
+  animation: fade-in 140ms var(--ease-out) both;
+}
+
+.modal {
+  width: min(420px, calc(100vw - 40px));
+  padding: 22px;
+  border-radius: var(--radius-xl);
+  background: var(--surface-raised);
+  border: 1px solid var(--menu-border);
+  box-shadow: var(--shadow-menu);
+  animation: pop-in 220ms var(--ease-spring) both;
+}
+
+.modal__title {
+  font-size: 16px;
+  font-weight: 680;
+  letter-spacing: -0.01em;
+}
+
+.modal__label {
+  display: block;
+  margin-top: 12px;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+
+.modal__message {
+  margin-top: 8px;
+  color: var(--text-2);
+  line-height: 1.55;
+}
+
+.modal__input {
+  width: 100%;
+  margin-top: 14px;
+}
+
+.modal__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 20px;
+}

@@ -1,0 +1,129 @@
+.sidebar {
+  width: var(--sidebar-w);
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 0 14px;
+  background: var(--chrome);
+}
+
+.sidebar__nav {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--nav-gap);
+}
+
+.sidebar__bottom {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.navbtn {
+  position: relative;
+  z-index: 1;
+  width: var(--nav-btn);
+  height: var(--nav-btn);
+  border-radius: 13px;
+  display: grid;
+  place-items: center;
+  color: var(--nav-fg);
+  transition:
+    color var(--dur) var(--ease-out),
+    background-color var(--dur-fast),
+    transform var(--dur-fast);
+}
+
+.navbtn:hover:not(.is-active) {
+  background: var(--nav-hover);
+  color: var(--text);
+}
+
+.navbtn:active {
+  transform: scale(0.94);
+}
+
+.navbtn.is-active {
+  color: var(--nav-active-fg);
+}
+
+.navbtn--quiet {
+  width: 36px;
+  height: 36px;
+  border-radius: 11px;
+}
+
+/*
+ * The active "symbiote": a glossy blob behind the active icon. It is
+ * re-mounted on every change and oozes into shape (see motion.css).
+ */
+.sidebar__indicator {
+  position: absolute;
+  left: 0;
+  top: calc(var(--active) * (var(--nav-btn) + var(--nav-gap)));
+  width: var(--nav-btn);
+  height: var(--nav-btn);
+  border-radius: 13px;
+  background: var(--nav-active-bg);
+  background-image: var(--tile-folder-gloss);
+  box-shadow: var(--nav-indicator-shadow);
+  animation: symbiote-in 420ms var(--ease-symbiote) both;
+}
+
+/* a tiny fang on the rail edge */
+.sidebar__indicator::before {
+  content: '';
+  position: absolute;
+  left: -11px;
+  top: 50%;
+  width: 4px;
+  height: 18px;
+  margin-top: -9px;
+  border-radius: 0 4px 4px 0;
+  background: var(--text);
+  animation: fang-in 420ms var(--ease-symbiote) both;
+}
+
+/* account avatar */
+.avatar {
+  position: relative;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-weight: 650;
+  font-size: 14px;
+  color: var(--on-accent);
+  background: var(--accent);
+  background-image: var(--accent-gloss);
+  box-shadow: var(--accent-shadow);
+  transition: transform var(--dur) var(--ease-spring);
+}
+
+.avatar:hover,
+.avatar.is-open {
+  transform: scale(1.07);
+}
+
+.avatar--lg {
+  width: 40px;
+  height: 40px;
+  font-size: 16px;
+  flex-shrink: 0;
+}
+
+.avatar__badge {
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: #f5b400;
+  border: 2px solid var(--chrome);
+}

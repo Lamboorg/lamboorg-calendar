@@ -1,0 +1,80 @@
+.titlebar {
+  display: flex;
+  align-items: stretch;
+  height: var(--titlebar-h);
+  flex-shrink: 0;
+  background: var(--chrome);
+  -webkit-app-region: drag;
+}
+
+.titlebar__brand {
+  width: var(--sidebar-w);
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  color: var(--text);
+}
+
+.titlebar__logo {
+  filter: drop-shadow(0 1px 0 rgba(255, 255, 255, 0.06));
+  transition: transform var(--dur-slow) var(--ease-spring);
+}
+
+.titlebar__brand:hover .titlebar__logo {
+  transform: rotate(-8deg) scale(1.08);
+}
+
+.titlebar__title {
+  align-self: center;
+  padding-left: 6px;
+  font-family: var(--font-display);
+  font-size: 10.5px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--text-on-chrome);
+}
+
+.titlebar__drag {
+  flex: 0 0 48px;
+}
+
+.titlebar__title + .titlebar__drag {
+  flex: 1;
+}
+
+/* GNOME-style round window buttons */
+.winctl {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 14px 0 8px;
+  -webkit-app-region: no-drag;
+}
+
+.winctl__btn {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--winbtn-bg);
+  color: var(--text-2);
+  transition:
+    background-color var(--dur-fast),
+    color var(--dur-fast),
+    transform var(--dur-fast);
+}
+
+.winctl__btn:hover {
+  background: var(--winbtn-hover);
+  color: var(--text);
+}
+
+.winctl__btn:active {
+  transform: scale(0.92);
+}
+
+.winctl__btn--close:hover {
+  background: var(--accent);
+  color: var(--on-accent);
+}
