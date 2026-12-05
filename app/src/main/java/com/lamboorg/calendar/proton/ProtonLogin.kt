@@ -43,7 +43,11 @@ class ProtonLogin(private val api: ProtonApi, private val sessions: SessionStore
         val user = username.trim()
         val hv = verification?.let { (token, type) -> mapOf("x-pm-human-verification-token" to token, "x-pm-human-verification-token-type" to type) }.orEmpty()
 
-        val info = api.raw("POST", "/auth/v4/info", body = buildJsonObject { put("Username", user); put("Intent", "Proton") }, headers = hv)
+        // The verification token is single-use and belongs to the sign-in request itself
+        // (POST /auth/v4); sending it earlier would use it up.
+        val infoBody = buildJsonObject { put("Username", user); put("Intent", "Proton") }
+        var info = api.raw("POST", "/auth/v4/info", body = infoBody)
+        if (info.body.int("Code") == 9001 && hv.isNotEmpty()) info = api.raw("POST", "/auth/v4/info", body = infoBody, headers = hv)
         humanVerification(info)?.let { return it }
         ensureOk(info, "Couldn't start sign-in")
         val version = info.body.int("Version") ?: 4
@@ -63,14 +67,18 @@ class ProtonLogin(private val api: ProtonApi, private val sessions: SessionStore
             },
             headers = hv,
         )
+        val hadToken = verification != null
+        verification = null
         humanVerification(auth)?.let { return it }
+        if (auth.body.int("Code") == 9001 || (hadToken && auth.body.int("Code") in setOf(12087, 12088, 9002))) {
+            throw ProtonException(9001, auth.status, "Proton didn't accept the verification. Tap Sign in to try again.")
+        }
         if (auth.body.int("Code") == 8002) throw ProtonException(8002, auth.status, "Wrong email or password")
         ensureOk(auth, "Sign-in failed")
         val serverProof = auth.body.str("ServerProof")?.let { b64(it) }
         if (serverProof == null || !serverProof.contentEquals(proofs.expectedServerProof)) {
             throw ProtonException(0, auth.status, "Proton's server proof didn't match; sign-in stopped for safety")
         }
-        verification = null
         val twoFactor = auth.body.obj("2FA") ?: auth.body.obj("TwoFactor")
         val enabled = twoFactor?.int("Enabled") ?: auth.body.int("TwoFactor") ?: 0
         val totp = (twoFactor?.int("TOTP") ?: 0) == 1 || (enabled and 1) == 1
@@ -151,12 +159,10 @@ class ProtonLogin(private val api: ProtonApi, private val sessions: SessionStore
         val details = r.body.obj("Details") ?: return null
         val token = details.str("HumanVerificationToken") ?: return null
         val methods = (details["HumanVerificationMethods"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.content }.orEmpty().ifEmpty { listOf("captcha") }
-        // Email code first when Proton allows it (no puzzle to fit on screen), and the compact
-        // "embed" layout Proton's own mobile apps use.
-        val ordered = methods.sortedBy { if (it == "email") 0 else 1 }
-        val url = "https://verify.proton.me/?methods=${ordered.joinToString(",")}&token=" +
-            java.net.URLEncoder.encode(token, "UTF-8") + "&embed=true"
-        return Step.HumanVerification(url, token, ordered)
+        // Use Proton's own page address as given; build one only if it's missing.
+        val url = details.str("WebUrl")?.takeIf { it.startsWith("https://verify.proton.me") }
+            ?: ("https://verify.proton.me/?methods=${methods.joinToString(",")}&token=" + java.net.URLEncoder.encode(token, "UTF-8"))
+        return Step.HumanVerification(url, token, methods)
     }
 
     private fun ensureOk(r: ProtonApi.Raw, what: String) {

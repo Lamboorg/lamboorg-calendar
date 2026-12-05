@@ -153,16 +153,26 @@ class VerificationActivity : ComponentActivity() {
 
         /** Forwards the page's result message (only from Proton origins) to the app. */
         private const val LISTENER = """
-window.addEventListener('message', function (e) {
-  if (!/^https:\/\/([a-z0-9-]+\.)*(proton\.me|protonmail\.com)$/.test(e.origin)) return;
-  var d = e.data;
-  if (typeof d === 'string') { try { d = JSON.parse(d); } catch (x) { return; } }
-  if (!d) return;
-  if (d.type === 'pm_captcha' && d.token) { LamboorgHV.onToken(String(d.token), 'captcha'); }
-  else if (d.type === 'HUMAN_VERIFICATION_SUCCESS' && d.payload && d.payload.token) {
-    LamboorgHV.onToken(String(d.payload.token), String(d.payload.type || 'captcha'));
-  }
-});
+(function () {
+  if (window.__lamboorgHv) return;
+  window.__lamboorgHv = true;
+  var pending = null, timer = null;
+  function send(t, ty) { pending = null; clearTimeout(timer); LamboorgHV.onToken(String(t), String(ty || 'captcha')); }
+  window.addEventListener('message', function (e) {
+    if (!/^https:\/\/([a-z0-9-]+\.)*(proton\.me|protonmail\.com)$/.test(e.origin)) return;
+    var d = e.data;
+    if (typeof d === 'string') { try { d = JSON.parse(d); } catch (x) { return; } }
+    if (!d) return;
+    if (d.type === 'HUMAN_VERIFICATION_SUCCESS' && d.payload && d.payload.token) {
+      send(d.payload.token, d.payload.type);
+    } else if (d.type === 'pm_captcha' && d.token) {
+      // Prefer the page's final result if it follows shortly; fall back to the puzzle's token.
+      pending = d.token;
+      clearTimeout(timer);
+      timer = setTimeout(function () { if (pending) send(pending, 'captcha'); }, 1500);
+    }
+  });
+})();
 """
     }
 }
