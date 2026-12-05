@@ -159,10 +159,12 @@ class ProtonLogin(private val api: ProtonApi, private val sessions: SessionStore
         val details = r.body.obj("Details") ?: return null
         val token = details.str("HumanVerificationToken") ?: return null
         val methods = (details["HumanVerificationMethods"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.content }.orEmpty().ifEmpty { listOf("captcha") }
-        // Use Proton's own page address as given; build one only if it's missing.
-        val url = details.str("WebUrl")?.takeIf { it.startsWith("https://verify.proton.me") }
-            ?: ("https://verify.proton.me/?methods=${methods.joinToString(",")}&token=" + java.net.URLEncoder.encode(token, "UTF-8"))
-        return Step.HumanVerification(url, token, methods)
+        // Keep this layout: email code first when allowed, and Proton's compact "embed" page.
+        // Proton's default page address is too big for the phone screen (don't switch back to it).
+        val ordered = methods.sortedBy { if (it == "email") 0 else 1 }
+        val url = "https://verify.proton.me/?methods=${ordered.joinToString(",")}&token=" +
+            java.net.URLEncoder.encode(token, "UTF-8") + "&embed=true"
+        return Step.HumanVerification(url, token, ordered)
     }
 
     private fun ensureOk(r: ProtonApi.Raw, what: String) {
