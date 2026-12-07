@@ -35,6 +35,18 @@ const TYPE_FILE = 2
 const ALREADY_EXISTS = 2500
 const NOT_FOUND = 2501
 const MAX_BLOCK = 4 * 1024 * 1024
+
+/** Storage answers errors as JSON; keep its message so a failure says what went wrong. */
+async function errorText(r: Response): Promise<string> {
+  const text = await r.text().catch(() => '')
+  try {
+    const j = JSON.parse(text)
+    if (j?.Error) return `: ${j.Error}`
+  } catch {
+    /* not JSON */
+  }
+  return text ? `: ${text.slice(0, 120)}` : ''
+}
 const FRESH_DRAFT_SECONDS = 90
 
 interface Node {
@@ -332,7 +344,7 @@ export class ProtonDriveBackend implements SyncBackend {
 
   private async download(url: string, token: string): Promise<Uint8Array> {
     const r = await protonFetch(url, { headers: { 'pm-storage-token': token }, signal: AbortSignal.timeout(60_000) })
-    if (!r.ok) throw new Error(`Drive block download failed (${r.status})`)
+    if (!r.ok) throw new Error(`Drive block download failed (${r.status}${await errorText(r)})`)
     return new Uint8Array(await r.arrayBuffer())
   }
 
@@ -340,6 +352,6 @@ export class ProtonDriveBackend implements SyncBackend {
     const form = new FormData()
     form.append('Block', new Blob([data as BlobPart], { type: 'application/octet-stream' }), 'blob')
     const r = await protonFetch(url, { method: 'POST', headers: { 'pm-storage-token': token }, body: form, signal: AbortSignal.timeout(60_000) })
-    if (!r.ok) throw new Error(`Drive block upload failed (${r.status})`)
+    if (!r.ok) throw new Error(`Drive block upload failed (${r.status}${await errorText(r)})`)
   }
 }

@@ -63,19 +63,52 @@ export async function encryptSessionKey(sk: SessionKey, recipient: openpgp.Key):
   return openpgp.encryptSessionKey({ data: sk.data, algorithm: sk.algorithm, encryptionKeys: recipient, format: 'binary' })
 }
 
-/** Just the encrypted data packet (SEIPD v1) for [sk]. */
+/** Just the encrypted data packet (SEIPD v1) for [sk], as plain bytes. */
 export async function encryptData(sk: SessionKey, data: Uint8Array): Promise<Uint8Array> {
   const message = await openpgp.createMessage({ binary: data })
   const out = await openpgp.encrypt({ message, sessionKey: sk, format: 'binary', config: { aeadProtect: false } })
-  return dataPacketOf(out as Uint8Array)
+  if (!(out instanceof Uint8Array)) throw new Error('Encryption did not return bytes')
+  return dataPacketOf(out)
 }
 
-/** Drops any key packets, keeps the encrypted data packet. */
-async function dataPacketOf(message: Uint8Array): Promise<Uint8Array> {
-  const m = await openpgp.readMessage({ binaryMessage: message })
-  const list = new openpgp.PacketList()
-  for (const p of m.packets) if (p instanceof openpgp.SymEncryptedIntegrityProtectedDataPacket) list.push(p)
-  return list.write()
+const SEIPD_TAG = 18
+
+/**
+ * Cuts the encrypted data packet out of a binary message, byte for byte. (Re-serialising
+ * parsed packets with openpgp gives back an internal stream object, not bytes, which ended up
+ * as garbage in the Drive upload.)
+ */
+export function dataPacketOf(message: Uint8Array): Uint8Array {
+  let pos = 0
+  while (pos < message.length) {
+    const start = pos
+    const head = message[pos++]
+    if (!(head & 0x80)) throw new Error('Not an OpenPGP packet')
+    let tag: number
+    let len: number
+    if (head & 0x40) {
+      tag = head & 0x3f
+      const l = message[pos++]
+      if (l < 192) len = l
+      else if (l < 224) len = ((l - 192) << 8) + message[pos++] + 192
+      else if (l === 255) {
+        len = ((message[pos] << 24) | (message[pos + 1] << 16) | (message[pos + 2] << 8) | message[pos + 3]) >>> 0
+        pos += 4
+      } else throw new Error('Streamed OpenPGP packets are not supported here')
+    } else {
+      tag = (head >> 2) & 0x0f
+      const type = head & 0x03
+      if (type === 3) throw new Error('Indeterminate packet length')
+      const n = type === 0 ? 1 : type === 1 ? 2 : 4
+      len = 0
+      for (let i = 0; i < n; i++) len = len * 256 + message[pos++]
+    }
+    const end = pos + len
+    if (end > message.length) throw new Error('Truncated OpenPGP packet')
+    if (tag === SEIPD_TAG) return message.slice(start, end)
+    pos = end
+  }
+  throw new Error('No encrypted data packet')
 }
 
 export async function signDetached(key: Key, data: Uint8Array): Promise<string> {
