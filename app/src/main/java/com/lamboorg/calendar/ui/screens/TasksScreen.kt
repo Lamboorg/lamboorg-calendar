@@ -84,6 +84,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -415,7 +416,8 @@ private fun TaskRow(t: TaskEntity, project: Pair<String, Int>?, onClick: () -> U
     SwipeToDismissBox(
         state = state,
         backgroundContent = {
-            Box(
+            // Only while actually swiping, so it never shows through the row.
+            if (state.dismissDirection != SwipeToDismissBoxValue.Settled) Box(
                 Modifier.fillMaxSize().padding(vertical = 3.dp).clip(RoundedCornerShape(14.dp)).background(c.danger).padding(horizontal = 20.dp),
                 contentAlignment = if (state.dismissDirection == SwipeToDismissBoxValue.StartToEnd) Alignment.CenterStart else Alignment.CenterEnd,
             ) { Icon(Icons.Rounded.Delete, "Delete", tint = c.onDanger) }
@@ -428,7 +430,7 @@ private fun TaskRow(t: TaskEntity, project: Pair<String, Int>?, onClick: () -> U
                 .fillMaxWidth()
                 .padding(vertical = 3.dp)
                 .clip(RoundedCornerShape(14.dp))
-                .background(if (timer.running != null) c.ok.copy(alpha = 0.12f) else c.sunken)
+                .background(if (timer.running != null) c.ok.copy(alpha = 0.12f).compositeOver(c.sunken) else c.sunken)
                 .clickable(onClick = onClick)
                 .padding(horizontal = 12.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
