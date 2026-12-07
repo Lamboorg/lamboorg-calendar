@@ -5,7 +5,9 @@ name: Android
 on:
   push:
     branches: [main]
+    paths-ignore: ['mail/**', 'linux/**', '.github/workflows/mail.yml', '.github/workflows/linux.yml']
   pull_request:
+    paths-ignore: ['mail/**', 'linux/**']
   workflow_dispatch:
 
 permissions:

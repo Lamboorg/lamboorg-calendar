@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <cache-path name="attachments" path="attachments/" />
+    <cache-path name="att" path="att/" />
+    <cache-path name="shared" path="shared/" />
+</paths>
