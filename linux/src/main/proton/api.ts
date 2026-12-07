@@ -1,3 +1,5 @@
+import * as electron from 'electron'
+
 /** Proton API access with token refresh and back-off (port of ProtonApi.kt). */
 
 export const API_BASE = 'https://drive-api.proton.me'
@@ -44,6 +46,26 @@ export interface Raw {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
+let protonSession: Electron.Session | null | undefined
+
+/**
+ * Requests to Proton go through Chromium's network stack (like a normal desktop app) with
+ * cookies kept between runs and an honest user agent, instead of Node's bare "node" client.
+ * Falls back to Node's fetch outside Electron (tests).
+ */
+export function protonFetch(url: string, init: RequestInit): Promise<Response> {
+  if (protonSession === undefined) {
+    try {
+      const ses = electron.session?.fromPartition?.('persist:proton') ?? null
+      ses?.setUserAgent(`LamboorgCalendar/${electron.app?.getVersion?.() ?? '0'} (Linux)`)
+      protonSession = ses
+    } catch {
+      protonSession = null
+    }
+  }
+  return protonSession?.fetch ? protonSession.fetch(url, init) : fetch(url, init)
+}
+
 export class ProtonApi {
   private refreshing: Promise<ProtonSession> | null = null
 
@@ -74,7 +96,7 @@ export class ProtonApi {
       headers['Content-Type'] = 'application/json; charset=utf-8'
       body = JSON.stringify(opts.body ?? {})
     }
-    const res = await fetch(this.url(path, opts.query), { method, headers, body, signal: AbortSignal.timeout(60_000) })
+    const res = await protonFetch(this.url(path, opts.query), { method, headers, body, signal: AbortSignal.timeout(60_000) })
     const text = await res.text()
     let json: J = {}
     try {

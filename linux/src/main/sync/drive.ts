@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { ProtonApi, ProtonError, type Json } from '../proton/api'
+import { ProtonApi, ProtonError, type Json, protonFetch } from '../proton/api'
 import type { Keyring } from '../proton/keyring'
 import {
   b64,
@@ -287,7 +287,7 @@ export class ProtonDriveBackend implements SyncBackend {
   }
 
   private async download(url: string, token: string): Promise<Uint8Array> {
-    const r = await fetch(url, { headers: { 'pm-storage-token': token }, signal: AbortSignal.timeout(60_000) })
+    const r = await protonFetch(url, { headers: { 'pm-storage-token': token }, signal: AbortSignal.timeout(60_000) })
     if (!r.ok) throw new Error(`Drive block download failed (${r.status})`)
     return new Uint8Array(await r.arrayBuffer())
   }
@@ -295,7 +295,7 @@ export class ProtonDriveBackend implements SyncBackend {
   private async upload(url: string, token: string, data: Uint8Array): Promise<void> {
     const form = new FormData()
     form.append('Block', new Blob([data as BlobPart], { type: 'application/octet-stream' }), 'blob')
-    const r = await fetch(url, { method: 'POST', headers: { 'pm-storage-token': token }, body: form, signal: AbortSignal.timeout(60_000) })
+    const r = await protonFetch(url, { method: 'POST', headers: { 'pm-storage-token': token }, body: form, signal: AbortSignal.timeout(60_000) })
     if (!r.ok) throw new Error(`Drive block upload failed (${r.status})`)
   }
 }
