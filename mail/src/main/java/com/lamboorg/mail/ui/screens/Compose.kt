@@ -424,7 +424,7 @@ private fun ScheduleSheet(onPick: (Long) -> Unit, onDismiss: () -> Unit) {
     val c = L.colors
     fun at(days: Int, hour: Int, weekday: Int? = null): Long {
         val cal = Calendar.getInstance()
-        if (weekday != null) { do cal.add(Calendar.DAY_OF_YEAR, 1) while (cal.get(Calendar.DAY_OF_WEEK) != weekday) } else cal.add(Calendar.DAY_OF_YEAR, days)
+        if (weekday != null) { do { cal.add(Calendar.DAY_OF_YEAR, 1) } while (cal.get(Calendar.DAY_OF_WEEK) != weekday) } else cal.add(Calendar.DAY_OF_YEAR, days)
         cal.set(Calendar.HOUR_OF_DAY, hour); cal.set(Calendar.MINUTE, 0); cal.set(Calendar.SECOND, 0)
         return cal.timeInMillis / 1000
     }

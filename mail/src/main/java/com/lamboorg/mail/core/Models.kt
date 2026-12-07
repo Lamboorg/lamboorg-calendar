@@ -14,6 +14,7 @@ data class MailAddress(val name: String = "", val address: String) {
     val firstName: String get() = display.substringBefore(' ').substringBefore('@')
 }
 
+@JvmName("addressesToJson")
 fun List<MailAddress>.toJson(): String = MailJson.encodeToString(ListSerializer(MailAddress.serializer()), this)
 fun parseAddresses(json: String?): List<MailAddress> =
     if (json.isNullOrBlank()) emptyList() else runCatching { MailJson.decodeFromString(ListSerializer(MailAddress.serializer()), json) }.getOrDefault(emptyList())
@@ -47,6 +48,7 @@ data class AttachmentInfo(
     val localPath: String? = null,
 )
 
+@JvmName("attachmentsToJson")
 fun List<AttachmentInfo>.toJson(): String = MailJson.encodeToString(ListSerializer(AttachmentInfo.serializer()), this)
 fun parseAttachments(json: String?): List<AttachmentInfo> =
     if (json.isNullOrBlank()) emptyList() else runCatching { MailJson.decodeFromString(ListSerializer(AttachmentInfo.serializer()), json) }.getOrDefault(emptyList())

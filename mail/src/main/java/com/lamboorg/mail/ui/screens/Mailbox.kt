@@ -993,7 +993,7 @@ fun SnoozeSheet(onPick: (Long) -> Unit, onDismiss: () -> Unit) {
     fun at(daysAhead: Int, hour: Int, weekday: Int? = null): Long {
         val cal = Calendar.getInstance()
         if (weekday != null) {
-            do cal.add(Calendar.DAY_OF_YEAR, 1) while (cal.get(Calendar.DAY_OF_WEEK) != weekday)
+            do { cal.add(Calendar.DAY_OF_YEAR, 1) } while (cal.get(Calendar.DAY_OF_WEEK) != weekday)
         } else cal.add(Calendar.DAY_OF_YEAR, daysAhead)
         cal.set(Calendar.HOUR_OF_DAY, hour); cal.set(Calendar.MINUTE, 0); cal.set(Calendar.SECOND, 0)
         return cal.timeInMillis / 1000
