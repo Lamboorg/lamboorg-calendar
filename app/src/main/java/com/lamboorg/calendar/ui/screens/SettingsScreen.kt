@@ -280,6 +280,10 @@ fun SettingsScreen(vm: AppViewModel) {
             SettingRow("Week starts on Monday", null, trailing = {
                 LSwitch(settings.weekStartsMonday, { v -> vm.updateSettings { it.copy(weekStartsMonday = v) } })
             })
+            Divider()
+            SettingRow("Sound when a task is done", "A short ding when you tick something off", trailing = {
+                LSwitch(settings.completionSound, { v -> vm.updateSettings { it.copy(completionSound = v) } })
+            })
         }
 
         // ---- to-do sync (next)

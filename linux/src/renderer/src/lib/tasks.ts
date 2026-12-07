@@ -1,6 +1,26 @@
 import { DateTime } from 'luxon'
 import type { Project, Task, TimeEntry } from '@shared/types'
 import { isOverdue } from './format'
+import { call } from './api'
+import { settings } from './state'
+import dingUrl from '../assets/ding.wav?url'
+
+let ding: HTMLAudioElement | null = null
+
+/** Ticks a task off (with the little ding) or back on. */
+export function setDone(uuid: string, done: boolean): Promise<void> {
+  if (done && settings.get().completionSound) {
+    try {
+      ding ??= new Audio(dingUrl)
+      ding.currentTime = 0
+      ding.volume = 0.8
+      void ding.play().catch(() => undefined)
+    } catch {
+      /* no audio */
+    }
+  }
+  return call('task:setDone', uuid, done)
+}
 
 export type Scope = { kind: 'all' } | { kind: 'inbox' } | { kind: 'project'; id: string }
 

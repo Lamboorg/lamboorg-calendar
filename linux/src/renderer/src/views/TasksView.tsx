@@ -37,6 +37,7 @@ import {
   REMINDER_OPTIONS,
   runningEntry,
   sections,
+  setDone,
   sortedProjects,
   timeOnTask,
   type Scope
@@ -326,7 +327,7 @@ function TaskRow({ task, showProject, selected, timing, onSelect }: { task: Task
         aria-label={task.done ? 'Mark as not done' : 'Mark as done'}
         onClick={(e) => {
           e.stopPropagation()
-          void call('task:setDone', task.uuid, !task.done)
+          void setDone(task.uuid, !task.done)
         }}
       >
         <Check size={13} strokeWidth={3} />
@@ -437,7 +438,7 @@ export function TaskEditor({ task, onClose }: { task: Task; onClose: () => void 
       <div className="drawer__head">
         <button
           className={`check${task.done ? ' is-on' : ''}`}
-          onClick={() => void call('task:setDone', task.uuid, !task.done)}
+          onClick={() => void setDone(task.uuid, !task.done)}
           aria-label="Done"
         >
           <Check size={13} strokeWidth={3} />

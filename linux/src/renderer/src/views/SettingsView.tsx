@@ -155,6 +155,9 @@ export function SettingsView() {
           <Row label="Show finished tasks">
             <Toggle on={settings.showDone} onChange={(v) => void updateSettings({ showDone: v })} />
           </Row>
+          <Row label="Sound when a task is done" desc="A short ding when you tick something off.">
+            <Toggle on={settings.completionSound} onChange={(v) => void updateSettings({ completionSound: v })} />
+          </Row>
         </Section>
 
         <Section title="VOICE">

@@ -68,6 +68,7 @@ class LamboorgApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        com.lamboorg.calendar.util.Ding.preload(this)
         graph = AppGraph(this)
         instance = this
         Notifications.createChannels(this)

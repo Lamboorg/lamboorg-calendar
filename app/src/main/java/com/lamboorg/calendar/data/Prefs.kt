@@ -22,6 +22,7 @@ data class Settings(
     val voiceEngine: VoiceEngine = VoiceEngine.AUTO,
     val autoUpdate: Boolean = true,
     val apiBase: String = DEFAULT_API_BASE,
+    val completionSound: Boolean = true,
 ) {
     companion object {
         const val DEFAULT_API_BASE = "https://drive-api.proton.me"
@@ -63,6 +64,7 @@ class Prefs(context: Context) {
         voiceEngine = enumOr(sp.getString("voiceEngine", null), VoiceEngine.AUTO),
         autoUpdate = sp.getBoolean("autoUpdate", true),
         apiBase = sp.getString("apiBase", null) ?: Settings.DEFAULT_API_BASE,
+        completionSound = sp.getBoolean("completionSound", true),
     )
 
     fun update(block: (Settings) -> Settings) {
@@ -77,6 +79,7 @@ class Prefs(context: Context) {
             .putString("voiceEngine", s.voiceEngine.name)
             .putBoolean("autoUpdate", s.autoUpdate)
             .putString("apiBase", s.apiBase)
+            .putBoolean("completionSound", s.completionSound)
             .apply()
         _settings.value = s
     }

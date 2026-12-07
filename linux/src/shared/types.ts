@@ -186,6 +186,8 @@ export interface Settings {
   showDone: boolean
   /** Language for hold-to-talk. */
   voiceLang: 'en' | 'ja'
+  /** Ding when a task is ticked off. */
+  completionSound: boolean
   taskSync: TaskSyncConfig
 }
 
@@ -200,6 +202,7 @@ export const DEFAULT_SETTINGS: Settings = {
   tooltipDelay: 600,
   showDone: true,
   voiceLang: 'en',
+  completionSound: true,
   taskSync: { method: 'off', url: '', user: '', filePath: '', lan: true }
 }
 

@@ -258,7 +258,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             ),
         )
     }
-    fun setDone(uuid: String, done: Boolean) = viewModelScope.launch { g.tasks.setDone(uuid, done) }
+    fun setDone(uuid: String, done: Boolean) = viewModelScope.launch {
+        if (done && settings.value.completionSound) com.lamboorg.calendar.util.Ding.play(getApplication())
+        g.tasks.setDone(uuid, done)
+    }
     fun deleteTask(uuid: String) = viewModelScope.launch { g.tasks.delete(uuid) }
     fun restoreTask(uuid: String) = viewModelScope.launch { g.tasks.restore(uuid) }
 
