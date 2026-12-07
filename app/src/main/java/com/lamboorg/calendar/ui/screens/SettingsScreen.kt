@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 package com.lamboorg.calendar.ui.screens
 
 import android.Manifest
@@ -10,6 +12,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -55,6 +58,7 @@ import com.lamboorg.calendar.ui.components.OledButton
 import com.lamboorg.calendar.ui.components.SectionTitle
 import com.lamboorg.calendar.ui.components.Segmented
 import com.lamboorg.calendar.ui.components.SettingRow
+import com.lamboorg.calendar.ui.components.Chip
 import com.lamboorg.calendar.ui.components.SoftButton
 import com.lamboorg.calendar.ui.components.TextAction
 import com.lamboorg.calendar.ui.theme.L
@@ -65,6 +69,7 @@ fun SettingsScreen(vm: AppViewModel) {
     val c = L.colors
     val ctx = LocalContext.current
     val settings by vm.settings.collectAsStateWithLifecycle()
+    val synced by vm.synced.collectAsStateWithLifecycle()
     val session by vm.session.collectAsStateWithLifecycle()
     val signIn by vm.signIn.collectAsStateWithLifecycle()
     val sync by vm.sync.collectAsStateWithLifecycle()
@@ -171,10 +176,48 @@ fun SettingsScreen(vm: AppViewModel) {
                     })
                 })
             }
+            if (!Notifications.canUseFullScreen(ctx)) {
+                Divider()
+                SettingRow("Full-screen alarms", "Off: Urgent reminders only show as a notification", trailing = {
+                    TextAction("Allow", {
+                        runCatching {
+                            ctx.startActivity(Intent("android.settings.MANAGE_APP_USE_FULL_SCREEN_INTENT", Uri.parse("package:${ctx.packageName}")))
+                        }
+                    })
+                })
+            }
+        }
+
+        // ---- default reminders (shared with the PC)
+        SectionTitle("Default reminders · synced")
+        Card {
+            val opts = listOf<Pair<Int?, String>>(null to "None", 0 to "At due time", 5 to "5 min", 10 to "10 min", 15 to "15 min", 30 to "30 min", 60 to "1 h", 1440 to "1 day")
+            SettingRow("New tasks", "Every task with a due date gets this. Date-only tasks count from 9:00.")
+            FlowRow(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                for ((m, label) in opts) Chip(label, synced.defaultTaskReminder == m, { vm.updateSynced { it.copy(defaultTaskReminder = m) } })
+            }
             Divider()
-            SettingRow("Remind me about voice-added tasks", "At the time you said, or 9:00 if you only said a day", trailing = {
-                LSwitch(settings.taskReminderOnVoice, { v -> vm.updateSettings { it.copy(taskReminderOnVoice = v) } })
+            SettingRow("New events", "“Calendar's” uses the calendar's own default.")
+            FlowRow(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Chip("Calendar's", synced.defaultEventReminder == null, { vm.updateSynced { it.copy(defaultEventReminder = null) } })
+                Chip("None", synced.defaultEventReminder?.isEmpty() == true, { vm.updateSynced { it.copy(defaultEventReminder = emptyList()) } })
+                for ((m, label) in opts.drop(1)) {
+                    val minutes = m ?: continue
+                    val on = synced.defaultEventReminder?.contains(minutes) == true
+                    Chip(if (minutes == 0) "At start" else label, on, {
+                        vm.updateSynced { s ->
+                            val cur = s.defaultEventReminder.orEmpty()
+                            s.copy(defaultEventReminder = if (on) cur - minutes else (cur + minutes).sorted())
+                        }
+                    })
+                }
+            }
+            Divider()
+            SettingRow("Snooze length", "For urgent alarms (you can still pick 5 or 10 on the alarm)", trailing = {
+                Segmented(listOf(5 to "5", 10 to "10", 15 to "15"), synced.snoozeMinutes, { v -> vm.updateSynced { it.copy(snoozeMinutes = v) } })
             })
+            Divider()
+            SettingRow("Try the urgent alarm", "Mark a task or event as Urgent and its reminder fills the screen until you swipe it", onClick = { vm.testUrgentAlarm() })
             Divider()
             SettingRow("Send a test notification", null, onClick = {
                 Notifications.show(ctx, ReminderItem("test:${System.currentTimeMillis()}", System.currentTimeMillis(), ReminderItem.KIND_EVENT, "", "Lamboorg Calendar", "Reminders work."))
@@ -192,17 +235,17 @@ fun SettingsScreen(vm: AppViewModel) {
             SettingRow(
                 "Recognition",
                 when {
-                    !systemOk -> "No speech service on this phone, so offline Vosk is used."
-                    vm.g.prefs.systemSpeechBroken -> "The phone's speech service failed before, so Auto uses offline Vosk."
-                    else -> "This phone has a speech service. Offline uses Vosk on-device."
-                },
-                trailing = {
-                    Segmented(
-                        listOf(VoiceEngine.AUTO to "Auto", VoiceEngine.SYSTEM to "Phone", VoiceEngine.OFFLINE to "Offline"),
-                        settings.voiceEngine, { v -> vm.updateSettings { it.copy(voiceEngine = v) } },
-                    )
+                    !systemOk -> "No phone speech service. Uses offline recognition."
+                    vm.g.prefs.systemSpeechBroken -> "Auto: offline recognition (phone speech failed)"
+                    else -> "Auto: phone speech, offline as fallback"
                 },
             )
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) {
+                Segmented(
+                    listOf(VoiceEngine.AUTO to "Auto", VoiceEngine.SYSTEM to "Phone", VoiceEngine.OFFLINE to "Offline"),
+                    settings.voiceEngine, { v -> vm.updateSettings { it.copy(voiceEngine = v) } },
+                )
+            }
             for (lang in VoiceLang.entries) {
                 Divider()
                 val info = VoskModels.models.getValue(lang)

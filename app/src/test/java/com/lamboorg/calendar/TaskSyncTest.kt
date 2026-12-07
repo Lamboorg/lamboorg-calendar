@@ -107,4 +107,37 @@ class TaskSyncTest {
         assertTrue(task.dueHasTime)
         assertEquals(0xFF3D9BFF.toInt(), doc.projects.single().color)
     }
+
+    /** v2 file from the Linux app: urgent, timer entries, event reminders, shared settings. */
+    @Test fun readsLinuxV2File() {
+        val blob = javaClass.getResource("/linux-sync-vector-v2.lmb")!!.readBytes()
+        val doc = TaskDoc.decode(SyncCrypto.decrypt(blob, SyncCrypto.deriveKey("interop passphrase ü 日本", SyncCrypto.header(blob))))
+        assertTrue(doc.tasks.single().urgent)
+        assertEquals(1765001800000L, doc.timeEntries.single().endUtc)
+        assertEquals(listOf(10, 60), doc.eventMeta.single().reminders)
+        assertTrue(doc.eventMeta.single().urgent)
+        val st = doc.settings!!.toSettings()
+        assertEquals(15, st.defaultTaskReminder)
+        assertEquals(listOf(30), st.defaultEventReminder)
+        assertEquals(5, st.snoozeMinutes)
+        // Same tie-break string as the Linux app (JSON.stringify).
+        assertEquals("[15,[30],5]", st.tieKey())
+    }
+
+    @Test fun mergesV2Records() {
+        val e = { id: String, end: Long?, upd: Long -> com.lamboorg.calendar.data.db.TimeEntryEntity(id, "a", 100, end, upd) }
+        val te = TaskMerge.mergeTimeEntries(listOf(e("x", null, 10)), listOf(e("x", 500, 20), e("y", 300, 5)), 1_000_000)
+        assertEquals(500L, te.merged.first { it.uuid == "x" }.endUtc)
+        assertEquals(2, te.merged.size)
+        val em = TaskMerge.mergeEventMeta(
+            listOf(com.lamboorg.calendar.data.db.EventMetaEntity("uid1", "10", true, 30)),
+            listOf(com.lamboorg.calendar.data.db.EventMetaEntity("uid1", null, false, 20)),
+        )
+        assertTrue(em.merged.single().urgent)
+        assertTrue(em.remoteNeedsUpdate)
+        val st = TaskMerge.mergeSettings(com.lamboorg.calendar.data.SyncedSettings(15, null, 10, 5), com.lamboorg.calendar.data.SyncedSettings(30, null, 10, 9))
+        assertEquals(30, st.merged.defaultTaskReminder)
+        assertTrue(st.localChanged)
+        assertEquals("[0,null,10]", com.lamboorg.calendar.data.SyncedSettings().tieKey())
+    }
 }

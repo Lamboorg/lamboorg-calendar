@@ -1,5 +1,7 @@
 package com.lamboorg.calendar.tasks
 
+import com.lamboorg.calendar.data.db.EventMetaEntity
+import com.lamboorg.calendar.data.db.TimeEntryEntity
 import com.lamboorg.calendar.AppGraph
 import com.lamboorg.calendar.data.db.ProjectEntity
 import com.lamboorg.calendar.data.db.TaskEntity
@@ -8,7 +10,14 @@ import java.util.UUID
 class TaskRepository(private val g: AppGraph) {
     private val dao get() = g.db.tasks()
 
-    suspend fun add(title: String, dueUtc: Long?, dueHasTime: Boolean, remindAtUtc: Long?, notes: String = "", projectId: String? = null): TaskEntity {
+    /** Reminder time for a due date from the synced default ("at due time", "15 min before", none). */
+    fun defaultRemind(dueUtc: Long?): Long? {
+        val m = g.prefs.synced.value.defaultTaskReminder ?: return null
+        val at = (dueUtc ?: return null) - m * 60_000L
+        return at.takeIf { it > System.currentTimeMillis() }
+    }
+
+    suspend fun add(title: String, dueUtc: Long?, dueHasTime: Boolean, remindAtUtc: Long?, notes: String = "", projectId: String? = null, urgent: Boolean = false): TaskEntity {
         val now = System.currentTimeMillis()
         val t = TaskEntity(
             uuid = UUID.randomUUID().toString(),
@@ -21,6 +30,7 @@ class TaskRepository(private val g: AppGraph) {
             updatedAt = now,
             doneChangedAt = now,
             projectId = projectId,
+            urgent = urgent,
         )
         dao.upsert(t)
         g.onDataChanged(tasksChanged = true)
@@ -36,6 +46,7 @@ class TaskRepository(private val g: AppGraph) {
         val t = dao.get(uuid) ?: return
         val now = System.currentTimeMillis()
         dao.upsert(t.copy(done = done, doneAt = if (done) now else null, doneChangedAt = now))
+        if (done) stopTimer(uuid, notify = false)
         g.onDataChanged(tasksChanged = true)
     }
 
@@ -44,6 +55,49 @@ class TaskRepository(private val g: AppGraph) {
         val t = dao.get(uuid) ?: return
         val now = System.currentTimeMillis()
         dao.upsert(t.copy(deleted = true, deletedAt = now, updatedAt = now))
+        stopTimer(uuid, notify = false)
+        g.onDataChanged(tasksChanged = true)
+    }
+
+    // ---- timer ---------------------------------------------------------------------
+    private val entries get() = g.db.timeEntries()
+
+    /** Starts working on a task; a timer running on another task stops (one at a time). */
+    suspend fun startTimer(uuid: String) {
+        val now = System.currentTimeMillis()
+        val cur = entries.running()
+        if (cur?.taskUuid == uuid) return
+        if (cur != null) entries.upsert(cur.copy(endUtc = now, updatedAt = now))
+        entries.upsert(TimeEntryEntity(UUID.randomUUID().toString(), uuid, now, null, now))
+        g.onDataChanged(tasksChanged = true)
+    }
+
+    suspend fun stopTimer(uuid: String? = null, notify: Boolean = true) {
+        val cur = entries.running() ?: return
+        if (uuid != null && cur.taskUuid != uuid) return
+        val now = System.currentTimeMillis()
+        // Under 20 seconds is a misclick, not work.
+        entries.upsert(if (now - cur.startUtc < 20_000) cur.copy(endUtc = now, updatedAt = now, deleted = true, deletedAt = now) else cur.copy(endUtc = now, updatedAt = now))
+        if (notify) g.onDataChanged(tasksChanged = true)
+    }
+
+    suspend fun deleteEntry(uuid: String) {
+        val e = entries.get(uuid) ?: return
+        val now = System.currentTimeMillis()
+        entries.upsert(e.copy(deleted = true, deletedAt = now, updatedAt = now))
+        g.onDataChanged(tasksChanged = true)
+    }
+
+    // ---- per-event reminders (any calendar, read-only too) ---------------------------
+
+    suspend fun setEventMeta(uid: String, reminders: List<Int>?, urgent: Boolean) {
+        val csv = reminders?.distinct()?.sorted()?.joinToString(",")
+        g.db.eventMeta().upsert(EventMetaEntity(uid, csv, urgent, System.currentTimeMillis()))
+        g.onDataChanged(tasksChanged = true)
+    }
+
+    fun updateSynced(block: (com.lamboorg.calendar.data.SyncedSettings) -> com.lamboorg.calendar.data.SyncedSettings) {
+        g.prefs.editSynced(block)
         g.onDataChanged(tasksChanged = true)
     }
 

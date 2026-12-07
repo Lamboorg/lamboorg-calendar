@@ -28,6 +28,24 @@ data class Settings(
     }
 }
 
+/**
+ * Settings shared by all your devices through the sync file (same as the Linux app).
+ * defaultTaskReminder: minutes before due for new tasks (0 = at due time, date-only tasks
+ * count from 09:00), null = none. defaultEventReminder: minutes before start for new events,
+ * null = the calendar's own defaults.
+ */
+data class SyncedSettings(
+    val defaultTaskReminder: Int? = 0,
+    val defaultEventReminder: List<Int>? = null,
+    val snoozeMinutes: Int = 10,
+    val updatedAt: Long = 0,
+) {
+    /** Same string as the Linux app's JSON.stringify([...]) for deterministic tie-breaks. */
+    fun tieKey(): String =
+        "[" + (defaultTaskReminder?.toString() ?: "null") + "," +
+            (defaultEventReminder?.joinToString(",", "[", "]") ?: "null") + "," + snoozeMinutes + "]"
+}
+
 /** Plain (non-secret) app settings, observable from the UI. */
 class Prefs(context: Context) {
     private val sp: SharedPreferences = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
@@ -62,6 +80,38 @@ class Prefs(context: Context) {
             .apply()
         _settings.value = s
     }
+
+    // ---- settings that sync with your other devices ----
+    private val _synced = MutableStateFlow(readSynced())
+    val synced: StateFlow<SyncedSettings> = _synced.asStateFlow()
+
+    private fun readSynced(): SyncedSettings {
+        if (!sp.contains("sy_updated")) {
+            // First run of this version: carry over the old "remind me for voice tasks" switch.
+            return SyncedSettings(defaultTaskReminder = if (sp.getBoolean("taskReminderOnVoice", true)) 0 else null)
+        }
+        val task = sp.getInt("sy_task", 0)
+        val event = sp.getString("sy_event", "default") ?: "default"
+        return SyncedSettings(
+            defaultTaskReminder = if (task < 0) null else task,
+            defaultEventReminder = if (event == "default") null else event.split(',').mapNotNull { it.trim().toIntOrNull() },
+            snoozeMinutes = sp.getInt("sy_snooze", 10),
+            updatedAt = sp.getLong("sy_updated", 0),
+        )
+    }
+
+    /** Writes [s] as is (used by sync); local edits go through [editSynced]. */
+    fun setSynced(s: SyncedSettings) {
+        sp.edit()
+            .putInt("sy_task", s.defaultTaskReminder ?: -1)
+            .putString("sy_event", s.defaultEventReminder?.joinToString(",") ?: "default")
+            .putInt("sy_snooze", s.snoozeMinutes)
+            .putLong("sy_updated", s.updatedAt)
+            .apply()
+        _synced.value = s
+    }
+
+    fun editSynced(block: (SyncedSettings) -> SyncedSettings) = setSynced(block(_synced.value).copy(updatedAt = System.currentTimeMillis()))
 
     // ---- bookkeeping values, not shown as settings ----
     var lastReminderScan: Long

@@ -41,11 +41,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.runtime.produceState
+import kotlin.math.roundToInt
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
@@ -127,6 +133,15 @@ fun TasksScreen(vm: AppViewModel, snackbar: SnackbarHostState, taskScope: TaskSc
     }
     val listening by vm.listening.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
+    val entries by vm.timeEntries.collectAsStateWithLifecycle()
+    val runningEntry = entries.firstOrNull { it.endUtc == null }
+    val spentByTask = remember(entries) {
+        entries.filter { it.endUtc != null }.groupBy { it.taskUuid }.mapValues { (_, l) -> l.sumOf { it.endUtc!! - it.startUtc } }
+    }
+    val timer: (TaskEntity) -> TimerInfo = { t ->
+        TimerInfo(running = runningEntry?.takeIf { it.taskUuid == t.uuid }?.startUtc, spent = spentByTask[t.uuid] ?: 0L)
+    }
+    val onTimer: (TaskEntity) -> Unit = { t -> if (runningEntry?.taskUuid == t.uuid) vm.stopTimer() else vm.startTimer(t.uuid) }
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
     val haptics = LocalHapticFeedback.current
@@ -149,7 +164,7 @@ fun TasksScreen(vm: AppViewModel, snackbar: SnackbarHostState, taskScope: TaskSc
                     if (parsed.title.isBlank()) { vm.toast("Couldn't find a task in “${l.text}”"); return@launch }
                     val t = vm.addParsedNow(parsed, newTaskProject)
                     val whenText = t.dueUtc?.let { " · " + Fmt.relative(it, t.dueHasTime) }.orEmpty()
-                    val r = snackbar.showSnackbar("Added “${t.title}”$whenText", actionLabel = "Undo", duration = SnackbarDuration.Long)
+                    val r = snackbar.showSnackbar("Added “${t.title}”$whenText", actionLabel = "Undo", duration = SnackbarDuration.Short)
                     if (r == SnackbarResult.ActionPerformed) vm.deleteTask(t.uuid)
                 }
             }
@@ -201,10 +216,10 @@ fun TasksScreen(vm: AppViewModel, snackbar: SnackbarHostState, taskScope: TaskSc
                     Text("Hold the red button and say something like\n“call mom tomorrow at 5pm” or “明日の15時に歯医者”", color = c.text3, fontSize = 14.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                 }
             }
-            section("Overdue", overdue, c.danger, label, { editing = it }, { t, d -> vm.setDone(t.uuid, d) }, ::delete)
-            section("Today", today, c.text2, label, { editing = it }, { t, d -> vm.setDone(t.uuid, d) }, ::delete)
-            section("Upcoming", upcoming, c.text2, label, { editing = it }, { t, d -> vm.setDone(t.uuid, d) }, ::delete)
-            section("Someday", someday, c.text2, label, { editing = it }, { t, d -> vm.setDone(t.uuid, d) }, ::delete)
+            section("Overdue", overdue, c.danger, label, { editing = it }, { t, d -> vm.setDone(t.uuid, d) }, ::delete, timer, onTimer)
+            section("Today", today, c.text2, label, { editing = it }, { t, d -> vm.setDone(t.uuid, d) }, ::delete, timer, onTimer)
+            section("Upcoming", upcoming, c.text2, label, { editing = it }, { t, d -> vm.setDone(t.uuid, d) }, ::delete, timer, onTimer)
+            section("Someday", someday, c.text2, label, { editing = it }, { t, d -> vm.setDone(t.uuid, d) }, ::delete, timer, onTimer)
             if (done.isNotEmpty()) {
                 item(key = "done-header") {
                     Row(
@@ -215,7 +230,7 @@ fun TasksScreen(vm: AppViewModel, snackbar: SnackbarHostState, taskScope: TaskSc
                         Icon(if (showDone) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null, tint = c.text3)
                     }
                 }
-                if (showDone) items(done.take(100), key = { it.uuid }) { t -> TaskRow(t, label(t), { editing = t }, { d -> vm.setDone(t.uuid, d) }, { delete(t) }) }
+                if (showDone) items(done.take(100), key = { it.uuid }) { t -> TaskRow(t, label(t), { editing = t }, { d -> vm.setDone(t.uuid, d) }, { delete(t) }, timer(t), {}) }
             }
         }
 
@@ -349,16 +364,50 @@ private fun androidx.compose.foundation.lazy.LazyListScope.section(
     onEdit: (TaskEntity) -> Unit,
     onDone: (TaskEntity, Boolean) -> Unit,
     onDelete: (TaskEntity) -> Unit,
+    timer: (TaskEntity) -> TimerInfo,
+    onTimer: (TaskEntity) -> Unit,
 ) {
     if (list.isEmpty()) return
     item(key = "h-$title") {
         Text(title.uppercase(), color = color, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.sp, modifier = Modifier.padding(start = 4.dp, top = 16.dp, bottom = 6.dp))
     }
-    items(list, key = { it.uuid }) { t -> TaskRow(t, label(t), { onEdit(t) }, { d -> onDone(t, d) }, { onDelete(t) }) }
+    items(list, key = { it.uuid }) { t -> TaskRow(t, label(t), { onEdit(t) }, { d -> onDone(t, d) }, { onDelete(t) }, timer(t), { onTimer(t) }) }
+}
+
+/** running = start of the live timer on this task, spent = finished time on it. */
+data class TimerInfo(val running: Long?, val spent: Long)
+
+/** Current time, ticking every [ms] while shown. */
+@Composable
+fun rememberNow(ms: Long = 1000): Long {
+    val now by produceState(System.currentTimeMillis(), ms) {
+        while (true) {
+            delay(ms)
+            value = System.currentTimeMillis()
+        }
+    }
+    return now
+}
+
+fun clockDuration(ms: Long): String {
+    val s = (ms / 1000).coerceAtLeast(0)
+    val h = s / 3600
+    val m = (s % 3600) / 60
+    val sec = s % 60
+    return if (h > 0) "%d:%02d:%02d".format(h, m, sec) else "%d:%02d".format(m, sec)
+}
+
+fun humanDuration(ms: Long): String {
+    val min = (ms / 60_000.0).roundToInt()
+    return when {
+        min < 1 -> "< 1 min"
+        min < 60 -> "$min min"
+        else -> "${min / 60} h %02d min".format(min % 60)
+    }
 }
 
 @Composable
-private fun TaskRow(t: TaskEntity, project: Pair<String, Int>?, onClick: () -> Unit, onDone: (Boolean) -> Unit, onDelete: () -> Unit) {
+private fun TaskRow(t: TaskEntity, project: Pair<String, Int>?, onClick: () -> Unit, onDone: (Boolean) -> Unit, onDelete: () -> Unit, timer: TimerInfo, onTimer: () -> Unit) {
     val c = L.colors
     val state = rememberSwipeToDismissBoxState(confirmValueChange = { v ->
         if (v != SwipeToDismissBoxValue.Settled) { onDelete(); true } else false
@@ -379,7 +428,7 @@ private fun TaskRow(t: TaskEntity, project: Pair<String, Int>?, onClick: () -> U
                 .fillMaxWidth()
                 .padding(vertical = 3.dp)
                 .clip(RoundedCornerShape(14.dp))
-                .background(c.sunken)
+                .background(if (timer.running != null) c.ok.copy(alpha = 0.12f) else c.sunken)
                 .clickable(onClick = onClick)
                 .padding(horizontal = 12.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -389,7 +438,7 @@ private fun TaskRow(t: TaskEntity, project: Pair<String, Int>?, onClick: () -> U
                     .size(26.dp)
                     .clip(CircleShape)
                     .background(if (t.done) c.accent else Color.Transparent)
-                    .border(2.dp, if (t.done) c.accent else c.borderStrong, CircleShape)
+                    .border(2.dp, if (t.done) c.accent else if (t.urgent) c.danger else c.borderStrong, CircleShape)
                     .clickable { onDone(!t.done) },
                 contentAlignment = Alignment.Center,
             ) { if (t.done) Icon(Icons.Rounded.Check, "Done", tint = c.onAccent, modifier = Modifier.size(16.dp)) }
@@ -407,15 +456,46 @@ private fun TaskRow(t: TaskEntity, project: Pair<String, Int>?, onClick: () -> U
                         Text(project.first, color = c.text3, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
-                if (due != null || t.notes.isNotBlank()) {
-                    Text(
-                        listOfNotNull(due?.let { Fmt.relative(it, t.dueHasTime) }, t.notes.takeIf { it.isNotBlank() }).joinToString(" · "),
-                        color = if (overdue) c.danger else c.text3, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    )
+                if (due != null || t.notes.isNotBlank() || t.urgent || timer.spent > 0) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (t.urgent && !t.done) {
+                            Icon(Icons.Rounded.NotificationsActive, null, tint = c.danger, modifier = Modifier.size(13.dp))
+                            Text(" Urgent  ", color = c.danger, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                        Text(
+                            listOfNotNull(
+                                due?.let { Fmt.relative(it, t.dueHasTime) },
+                                timer.spent.takeIf { it > 0 && timer.running == null }?.let { "⏱ " + humanDuration(it) },
+                                t.notes.takeIf { it.isNotBlank() },
+                            ).joinToString(" · "),
+                            color = if (overdue) c.danger else c.text3, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
             if (t.remindAtUtc != null && !t.done && t.remindAtUtc > System.currentTimeMillis()) {
                 Icon(Icons.Rounded.Notifications, "Reminder", tint = c.text3, modifier = Modifier.size(16.dp))
+            }
+            if (!t.done) {
+                val running = timer.running
+                if (running != null) {
+                    val now = rememberNow()
+                    Text(
+                        clockDuration(now - running),
+                        color = c.ok, fontWeight = FontWeight.Bold, fontSize = 13.sp,
+                        modifier = Modifier.padding(start = 6.dp).clip(RoundedCornerShape(50)).background(c.ok.copy(alpha = 0.16f)).padding(horizontal = 9.dp, vertical = 4.dp),
+                    )
+                }
+                Box(
+                    Modifier.padding(start = 4.dp).size(34.dp).clip(CircleShape).clickable(onClick = onTimer),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        if (running != null) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        if (running != null) "Stop timer" else "Start timer",
+                        tint = if (running != null) c.ok else c.text3, modifier = Modifier.size(20.dp),
+                    )
+                }
             }
         }
     }
@@ -425,7 +505,9 @@ private fun TaskRow(t: TaskEntity, project: Pair<String, Int>?, onClick: () -> U
 // Task editor
 // =====================================================================================
 
-private enum class RemindMode(val label: String) { NONE("None"), AT_DUE("At due time"), BEFORE_10("10 min before"), BEFORE_60("1 h before"), MORNING("Morning of, 9:00"), CUSTOM("Custom") }
+/** Reminder as minutes before due (null = none, CUSTOM_REMIND = some other time kept as is). Same options as the PC. */
+private const val CUSTOM_REMIND = Int.MIN_VALUE
+private val REMIND_OPTIONS = listOf(0 to "At due time", 5 to "5 min before", 10 to "10 min before", 15 to "15 min before", 30 to "30 min before", 60 to "1 h before", 1440 to "1 day before")
 
 @Composable
 fun TaskEditor(vm: AppViewModel, task: TaskEntity?, onDismiss: () -> Unit, defaultProject: String? = null) {
@@ -440,16 +522,15 @@ fun TaskEditor(vm: AppViewModel, task: TaskEntity?, onDismiss: () -> Unit, defau
     var date by remember { mutableStateOf(initialDue?.toLocalDate()) }
     var time by remember { mutableStateOf(if (task?.dueHasTime == true) initialDue?.toLocalTime() else null) }
     var dueTouched by remember { mutableStateOf(task != null) }
-    var mode by remember {
-        mutableStateOf(
+    val synced by vm.synced.collectAsStateWithLifecycle()
+    var urgent by remember { mutableStateOf(task?.urgent ?: false) }
+    var remind by remember {
+        mutableStateOf<Int?>(
             when {
-                task == null -> RemindMode.AT_DUE
-                task.remindAtUtc == null -> RemindMode.NONE
-                task.dueUtc == null -> RemindMode.CUSTOM
-                task.remindAtUtc == task.dueUtc -> RemindMode.AT_DUE
-                task.dueUtc - task.remindAtUtc == 600_000L -> RemindMode.BEFORE_10
-                task.dueUtc - task.remindAtUtc == 3_600_000L -> RemindMode.BEFORE_60
-                else -> RemindMode.CUSTOM
+                task == null -> synced.defaultTaskReminder
+                task.remindAtUtc == null -> null
+                task.dueUtc == null -> CUSTOM_REMIND
+                else -> ((task.dueUtc - task.remindAtUtc) / 60_000L).toInt().takeIf { m -> REMIND_OPTIONS.any { it.first == m } && (task.dueUtc - task.remindAtUtc) % 60_000L == 0L } ?: CUSTOM_REMIND
             },
         )
     }
@@ -467,18 +548,14 @@ fun TaskEditor(vm: AppViewModel, task: TaskEntity?, onDismiss: () -> Unit, defau
         }
         if (t.isBlank()) { onDismiss(); return }
         val due = d?.let { LocalDateTime.of(it, tm ?: LocalTime.of(9, 0)).atZone(zone).toInstant().toEpochMilli() }
-        val morning = d?.let { LocalDateTime.of(it, LocalTime.of(9, 0)).atZone(zone).toInstant().toEpochMilli() }
+        val r = remind
         val remindAt = when {
-            due == null -> if (mode == RemindMode.CUSTOM) task?.remindAtUtc else null
-            mode == RemindMode.NONE -> null
-            mode == RemindMode.AT_DUE -> if (tm != null) due else morning
-            mode == RemindMode.BEFORE_10 -> due - 600_000L
-            mode == RemindMode.BEFORE_60 -> due - 3_600_000L
-            mode == RemindMode.MORNING -> morning
-            else -> task?.remindAtUtc
+            r == CUSTOM_REMIND -> task?.remindAtUtc
+            due == null || r == null -> null
+            else -> (due - r * 60_000L).takeIf { task != null || it > System.currentTimeMillis() }
         }
-        if (task == null) vm.addTask(t, due, tm != null, remindAt, notes, projectId)
-        else vm.updateTask(task.copy(title = t, notes = notes, dueUtc = due, dueHasTime = tm != null, remindAtUtc = remindAt, projectId = projectId))
+        if (task == null) vm.addTask(t, due, tm != null, remindAt, notes, projectId, urgent)
+        else vm.updateTask(task.copy(title = t, notes = notes, dueUtc = due, dueHasTime = tm != null, remindAtUtc = remindAt, projectId = projectId, urgent = urgent))
         onDismiss()
     }
 
@@ -505,15 +582,31 @@ fun TaskEditor(vm: AppViewModel, task: TaskEntity?, onDismiss: () -> Unit, defau
                     if (time != null) Chip("No time", false, { time = null })
                 }
             }
-            if (date != null || mode == RemindMode.CUSTOM) {
+            if (date != null || remind == CUSTOM_REMIND) {
                 Text("Reminder", color = c.text3, fontSize = 13.sp, modifier = Modifier.padding(start = 4.dp, top = 16.dp, bottom = 8.dp))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val modes = if (time != null) listOf(RemindMode.NONE, RemindMode.AT_DUE, RemindMode.BEFORE_10, RemindMode.BEFORE_60, RemindMode.MORNING)
-                    else listOf(RemindMode.NONE, RemindMode.MORNING)
-                    for (m in modes) Chip(m.label, mode == m || (time == null && m == RemindMode.MORNING && mode == RemindMode.AT_DUE), { mode = m })
-                    if (mode == RemindMode.CUSTOM && task?.remindAtUtc != null) Chip(Fmt.relative(task.remindAtUtc, true), true, {})
+                    Chip("None", remind == null, { remind = null })
+                    for ((m, label) in REMIND_OPTIONS) Chip(if (m == 0 && time == null) "Morning, 9:00" else label, remind == m, { remind = m })
+                    if (remind == CUSTOM_REMIND && task?.remindAtUtc != null) Chip(Fmt.relative(task.remindAtUtc, true), true, {})
                 }
             }
+            // Urgent: the reminder becomes a full-screen alarm.
+            Row(
+                Modifier.fillMaxWidth().padding(top = 16.dp).clip(RoundedCornerShape(14.dp))
+                    .background(if (urgent) c.danger.copy(alpha = 0.12f) else c.sunken)
+                    .border(1.dp, if (urgent) c.danger.copy(alpha = 0.5f) else Color.Transparent, RoundedCornerShape(14.dp))
+                    .clickable { urgent = !urgent }.padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Rounded.NotificationsActive, null, tint = if (urgent) c.danger else c.text3)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("Urgent", color = c.text, fontWeight = FontWeight.SemiBold)
+                    Text("Full-screen alarm, even when the app is closed. Swipe right = off, left = snooze.", color = c.text3, fontSize = 12.sp)
+                }
+                androidx.compose.material3.Switch(urgent, { urgent = it })
+            }
+            if (task != null && !task.done) TimeSpent(vm, task)
             Spacer(Modifier.height(22.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 OledButton(if (task == null) "Add" else "Save", { save() }, modifier = Modifier.weight(1f))
@@ -548,6 +641,41 @@ fun TaskEditor(vm: AppViewModel, task: TaskEntity?, onDismiss: () -> Unit, defau
     }
 }
 
+
+/** Time on this task: start/stop and the last sessions. */
+@Composable
+private fun TimeSpent(vm: AppViewModel, task: TaskEntity) {
+    val c = L.colors
+    val all by vm.timeEntries.collectAsStateWithLifecycle()
+    val entries = all.filter { it.taskUuid == task.uuid }
+    val running = entries.firstOrNull { it.endUtc == null }
+    val now = rememberNow()
+    val spent = entries.sumOf { (it.endUtc ?: now) - it.startUtc }
+    Text("Time spent", color = c.text3, fontSize = 13.sp, modifier = Modifier.padding(start = 4.dp, top = 16.dp, bottom = 6.dp))
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 4.dp)) {
+        Text(clockDuration(spent), color = if (running != null) c.ok else c.text, fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+        SoftButton(
+            if (running != null) "Stop" else "Start working",
+            { if (running != null) vm.stopTimer() else vm.startTimer(task.uuid) },
+            icon = if (running != null) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+            color = if (running != null) c.ok else c.text,
+        )
+    }
+    for (e in entries.take(5)) {
+        Row(Modifier.fillMaxWidth().padding(start = 4.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                Fmt.relative(e.startUtc, true) + (e.endUtc?.let { " – " + Fmt.time(LocalDateTime.ofInstant(Instant.ofEpochMilli(it), Fmt.zone).toLocalTime()) } ?: " · running"),
+                color = c.text3, fontSize = 13.sp, modifier = Modifier.weight(1f),
+            )
+            Text(humanDuration((e.endUtc ?: now) - e.startUtc), color = c.text2, fontSize = 13.sp)
+            if (e.endUtc != null) {
+                Box(Modifier.padding(start = 4.dp).size(28.dp).clip(CircleShape).clickable { vm.deleteTimeEntry(e.uuid) }, contentAlignment = Alignment.Center) {
+                    Icon(Icons.Rounded.Close, "Remove", tint = c.text3, modifier = Modifier.size(15.dp))
+                }
+            }
+        }
+    }
+}
 
 /** Which tasks a to-do screen shows. */
 sealed interface TaskScope {

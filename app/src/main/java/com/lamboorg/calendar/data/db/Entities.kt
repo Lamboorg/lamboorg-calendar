@@ -99,7 +99,36 @@ data class TaskEntity(
     val deletedAt: Long? = null,
     /** Project the task belongs to; null = Inbox. */
     val projectId: String? = null,
+    /** Urgent: its reminder rings as a full-screen alarm. */
+    val urgent: Boolean = false,
 )
+
+/** One stretch of work on a task (the timer). endUtc null = still running. Synced. */
+@Entity(tableName = "time_entries", indices = [Index("taskUuid")])
+data class TimeEntryEntity(
+    @PrimaryKey val uuid: String,
+    val taskUuid: String,
+    val startUtc: Long,
+    val endUtc: Long? = null,
+    val updatedAt: Long,
+    val deleted: Boolean = false,
+    val deletedAt: Long? = null,
+)
+
+/**
+ * Our own reminder settings for a calendar event, keyed by its iCal UID: works for read-only
+ * calendars too and travels in the sync file. reminders = minutes before start, comma
+ * separated; null = the event's / calendar's own.
+ */
+@Entity(tableName = "event_meta")
+data class EventMetaEntity(
+    @PrimaryKey val key: String,
+    val reminders: String? = null,
+    val urgent: Boolean = false,
+    val updatedAt: Long,
+) {
+    fun reminderList(): List<Int>? = reminders?.split(',')?.mapNotNull { it.trim().toIntOrNull() }
+}
 
 /** A to-do project; progress = done tasks / all tasks in it. */
 @Entity(tableName = "projects")
@@ -124,4 +153,6 @@ data class SnoozeEntity(
     val at: Long,
     val kind: String,
     val refId: String,
+    /** Comes back as a full-screen alarm. */
+    val urgent: Boolean = false,
 )

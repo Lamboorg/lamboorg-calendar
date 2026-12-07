@@ -1,5 +1,14 @@
 package com.lamboorg.calendar.ui
 
+import androidx.compose.material.icons.rounded.Insights
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material3.SnackbarData
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
+import androidx.compose.material3.rememberSwipeToDismissBoxState
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
 import android.Manifest
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -88,6 +97,10 @@ fun Root(vm: AppViewModel, openRequest: MutableStateFlow<OpenRequest?>) {
     val request by openRequest.collectAsStateWithLifecycle()
     val sync by vm.sync.collectAsStateWithLifecycle()
     val session by vm.session.collectAsStateWithLifecycle()
+    var showStats by rememberSaveable { mutableStateOf(false) }
+    val entries by vm.timeEntries.collectAsStateWithLifecycle()
+    val tasks by vm.tasks.collectAsStateWithLifecycle()
+    val running = entries.firstOrNull { it.endUtc == null }
 
     LaunchedEffect(Unit) { vm.messages.collect { snackbar.showSnackbar(it) } }
     LaunchedEffect(request) {
@@ -124,7 +137,31 @@ fun Root(vm: AppViewModel, openRequest: MutableStateFlow<OpenRequest?>) {
                 Spacer(Modifier.width(8.dp))
                 Text("LAMBOORG", style = BrandStyle, color = c.text)
                 Spacer(Modifier.weight(1f))
+                // Stats live up here, not in the bottom bar.
+                Labeled("Stats") {
+                    Box(Modifier.size(40.dp).clip(CircleShape).clickable { showStats = true }, contentAlignment = Alignment.Center) {
+                        Icon(Icons.Rounded.Insights, "Stats", tint = c.text2, modifier = Modifier.size(21.dp))
+                    }
+                }
                 SyncButton(sync.running, session != null && sync.error != null) { vm.syncNow() }
+            }
+            // The task you're working on, on every screen.
+            if (running != null) {
+                val now = com.lamboorg.calendar.ui.screens.rememberNow()
+                val title = tasks.firstOrNull { it.uuid == running.taskUuid }?.title ?: "Task"
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp).clip(RoundedCornerShape(14.dp))
+                        .background(c.ok.copy(alpha = 0.14f)).clickable { tab = Tab.TASKS }.padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.size(8.dp).clip(CircleShape).background(c.ok))
+                    Spacer(Modifier.width(10.dp))
+                    Text(title, color = c.text, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    Text(com.lamboorg.calendar.ui.screens.clockDuration(now - running.startUtc), color = c.ok, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    Box(Modifier.size(40.dp).clip(CircleShape).clickable { vm.stopTimer() }, contentAlignment = Alignment.Center) {
+                        Icon(Icons.Rounded.Pause, "Stop timer", tint = c.ok, modifier = Modifier.size(20.dp))
+                    }
+                }
             }
             Box(Modifier.weight(1f)) {
                 when (tab) {
@@ -136,10 +173,26 @@ fun Root(vm: AppViewModel, openRequest: MutableStateFlow<OpenRequest?>) {
             }
             BottomNav(tab) { tab = it }
         }
-        // Messages show at the top, under the title bar, so they never cover the buttons below.
+        if (showStats) com.lamboorg.calendar.ui.screens.StatsScreen(vm, onBack = { showStats = false })
+        // Messages show at the top, short (2 s, 3 s with Undo), and swipe away.
         SnackbarHost(snackbar, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 48.dp)) { data ->
-            Snackbar(data, containerColor = c.tooltipBg, contentColor = c.tooltipFg, actionColor = c.tooltipFg, shape = RoundedCornerShape(12.dp))
+            ShortSnackbar(data)
         }
+    }
+}
+
+@Composable
+private fun ShortSnackbar(data: SnackbarData) {
+    val c = L.colors
+    LaunchedEffect(data) {
+        kotlinx.coroutines.delay(if (data.visuals.actionLabel != null) 3000 else 2000)
+        data.dismiss()
+    }
+    val state = rememberSwipeToDismissBoxState(confirmValueChange = { v ->
+        if (v != SwipeToDismissBoxValue.Settled) { data.dismiss(); true } else false
+    })
+    SwipeToDismissBox(state, backgroundContent = {}, modifier = Modifier.padding(horizontal = 12.dp)) {
+        Snackbar(data, containerColor = c.tooltipBg, contentColor = c.tooltipFg, actionColor = c.tooltipFg, shape = RoundedCornerShape(12.dp))
     }
 }
 

@@ -23,6 +23,9 @@ data class ReminderItem(
     val text: String,
     val eventStart: Long? = null,
     val dateArg: String? = null,
+    /** Rings as a full-screen alarm. */
+    val urgent: Boolean = false,
+    val color: Int? = null,
 ) {
     companion object {
         const val KIND_EVENT = "event"
@@ -46,6 +49,8 @@ class ReminderScheduler(private val g: AppGraph) {
         val out = ArrayList<ReminderItem>()
         val calendars = g.db.calendars().all().associateBy { it.id }
         val events = g.db.events().allVisible()
+        // Our own per-event settings first (they work for read-only calendars and sync), then the event's, then the calendar's.
+        val meta = g.db.eventMeta().all().associateBy { it.key }
         // Reminders can be up to 4 weeks before an event (or after start for all-day ones).
         val windowStart = Instant.ofEpochMilli(from).minusSeconds(86_400)
         val windowEnd = Instant.ofEpochMilli(to).plusSeconds(29L * 86_400)
@@ -54,7 +59,9 @@ class ReminderScheduler(private val g: AppGraph) {
         for (inst in Instances.expandRange(events, calendars, windowStart, windowEnd, windowStart, windowEnd)) {
             if (inst.event.status == "CANCELLED") continue
             val cal = calendars[inst.event.calendarId] ?: continue
-            val minutesList = inst.event.reminders?.split(',')?.mapNotNull { it.trim().toIntOrNull() }
+            val m = meta[inst.event.uid]
+            val minutesList = m?.reminderList()
+                ?: inst.event.reminders?.split(',')?.mapNotNull { it.trim().toIntOrNull() }
                 ?: (if (inst.allDay) cal.defaultFullDay else cal.defaultPartDay).split(',').mapNotNull { it.trim().toIntOrNull() }
             val startMoment = inst.startMoment(zone)
             for (m in minutesList.distinct()) {
@@ -73,6 +80,8 @@ class ReminderScheduler(private val g: AppGraph) {
                     text = whenText + if (inst.event.location.isNotBlank()) " · ${inst.event.location}" else "",
                     eventStart = startMoment,
                     dateArg = inst.startDate(zone).toString(),
+                    urgent = m?.urgent == true,
+                    color = inst.event.color ?: cal.color,
                 )
             }
         }
@@ -91,11 +100,13 @@ class ReminderScheduler(private val g: AppGraph) {
                     t.dueHasTime -> "Due " + due.format(timeFmt) + " · " + due.toLocalDate().format(dateFmt)
                     else -> "Due " + due.toLocalDate().format(dateFmt)
                 },
+                eventStart = t.dueUtc,
+                urgent = t.urgent,
             )
         }
         for (s in g.db.snoozes().all()) {
             if (s.at <= from || s.at > to) continue
-            out += ReminderItem(key = s.key, at = s.at, kind = s.kind, refId = s.refId, title = s.title, text = s.text)
+            out += ReminderItem(key = s.key, at = s.at, kind = s.kind, refId = s.refId, title = s.title, text = s.text, urgent = s.urgent)
         }
         out.sortBy { it.at }
         return out

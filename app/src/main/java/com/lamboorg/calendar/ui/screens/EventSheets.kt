@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.automirrored.rounded.Notes
 import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material3.AlertDialog
@@ -99,6 +100,8 @@ fun EventDetailSheet(vm: AppViewModel, inst: EventInstance, onDismiss: () -> Uni
     val e = inst.event
     val canEdit = e.editable && (cal?.writable ?: false)
     var askDelete by remember { mutableStateOf(false) }
+    val metaMap by vm.eventMeta.collectAsStateWithLifecycle()
+    val meta = metaMap[e.uid]
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = c.page, contentColor = c.text) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 22.dp).padding(bottom = 28.dp)) {
@@ -120,11 +123,11 @@ fun EventDetailSheet(vm: AppViewModel, inst: EventInstance, onDismiss: () -> Uni
             DetailRow(Icons.Rounded.Schedule, whenText)
             Recurrence.parse(e.rrule)?.let { if (e.recurrenceId == null) DetailRow(Icons.Rounded.Repeat, Recurrence.describe(it)) }
             if (e.location.isNotBlank()) DetailRow(Icons.Rounded.LocationOn, e.location)
-            val rem = e.reminders?.split(',')?.mapNotNull { it.trim().toIntOrNull() }
+            val rem = meta?.reminderList() ?: e.reminders?.split(',')?.mapNotNull { it.trim().toIntOrNull() }
                 ?: (if (e.allDay) cal?.defaultFullDay else cal?.defaultPartDay)?.split(',')?.mapNotNull { it.trim().toIntOrNull() }
             DetailRow(
                 Icons.Rounded.Notifications,
-                if (rem.isNullOrEmpty()) "No reminders" else rem.joinToString(", ") { Fmt.reminderLabel(it, e.allDay) } + if (e.reminders == null) " (calendar default)" else "",
+                if (rem.isNullOrEmpty()) "No reminders" else rem.joinToString(", ") { Fmt.reminderLabel(it, e.allDay) } + if (meta?.reminders == null && e.reminders == null) " (calendar default)" else "",
             )
             if (e.description.isNotBlank()) DetailRow(Icons.AutoMirrored.Rounded.Notes, e.description)
             Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -139,9 +142,25 @@ fun EventDetailSheet(vm: AppViewModel, inst: EventInstance, onDismiss: () -> Uni
                 Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.Lock, null, tint = c.text3, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("Read-only here (shared calendar or invitation). Edit it in Proton Calendar.", color = c.text3, fontSize = 13.sp)
+                    Text("Read-only calendar. Your own reminders and Urgent still work here and sync to your PC.", color = c.text3, fontSize = 13.sp)
+                }
+                // Our own reminders for read-only events.
+                Text("Your reminders", color = c.text3, fontSize = 13.sp, modifier = Modifier.padding(start = 4.dp, top = 14.dp, bottom = 8.dp))
+                val mine = meta?.reminderList()
+                val options = if (e.allDay) listOf(-540, 900, 9540) else listOf(0, 5, 10, 15, 30, 60, 1440)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Chip("Calendar's", mine == null, { vm.setEventMeta(e.uid, null, meta?.urgent ?: false) })
+                    Chip("None", mine?.isEmpty() == true, { vm.setEventMeta(e.uid, emptyList(), meta?.urgent ?: false) })
+                    for (m in options) {
+                        val on = mine?.contains(m) == true
+                        Chip(Fmt.reminderLabel(m, e.allDay), on, {
+                            val cur = mine.orEmpty()
+                            vm.setEventMeta(e.uid, if (on) cur - m else (cur + m).sorted(), meta?.urgent ?: false)
+                        })
+                    }
                 }
             }
+            UrgentRow(meta?.urgent == true) { u -> vm.setEventMeta(e.uid, meta?.reminderList(), u) }
             if (canEdit) {
                 Spacer(Modifier.height(22.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -169,6 +188,26 @@ fun EventDetailSheet(vm: AppViewModel, inst: EventInstance, onDismiss: () -> Uni
     }
 }
 
+/** Urgent switch: the reminder becomes a full-screen alarm (phone + PC). */
+@Composable
+private fun UrgentRow(urgent: Boolean, onChange: (Boolean) -> Unit) {
+    val c = L.colors
+    Row(
+        Modifier.fillMaxWidth().padding(top = 14.dp).clip(RoundedCornerShape(14.dp))
+            .background(if (urgent) c.danger.copy(alpha = 0.12f) else c.sunken)
+            .clickable { onChange(!urgent) }.padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Rounded.NotificationsActive, null, tint = if (urgent) c.danger else c.text3)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text("Urgent", color = c.text, fontWeight = FontWeight.SemiBold)
+            Text("Full-screen alarm, even when the app is closed. Swipe right = off, left = snooze.", color = c.text3, fontSize = 12.sp)
+        }
+        androidx.compose.material3.Switch(urgent, onChange)
+    }
+}
+
 @Composable
 private fun DetailRow(icon: ImageVector, text: String) {
     val c = L.colors
@@ -183,7 +222,8 @@ private fun DetailRow(icon: ImageVector, text: String) {
 // Editor
 // =====================================================================================
 
-private class EditorState(e: EventEntity?, date: LocalDate, defaultCalendar: String) {
+private class EditorState(e: EventEntity?, date: LocalDate, defaultCalendar: String, defaultReminders: List<Int>?, urgentNow: Boolean) {
+    var urgent by mutableStateOf(urgentNow)
     val zone = Fmt.zone
     val id = e?.id
     var title by mutableStateOf(e?.title.orEmpty())
@@ -194,7 +234,8 @@ private class EditorState(e: EventEntity?, date: LocalDate, defaultCalendar: Str
     var endDate by mutableStateOf(date)
     var endTime by mutableStateOf(startTime.plusHours(1))
     var rrule by mutableStateOf(e?.rrule)
-    var reminders by mutableStateOf(e?.reminders?.split(',')?.mapNotNull { it.trim().toIntOrNull() })
+    // New events start with the synced default reminder (null = the calendar's own).
+    var reminders by mutableStateOf(if (e == null) defaultReminders else e.reminders?.split(',')?.mapNotNull { it.trim().toIntOrNull() })
     var location by mutableStateOf(e?.location.orEmpty())
     var notes by mutableStateOf(e?.description.orEmpty())
 
@@ -248,7 +289,9 @@ fun EventEditor(vm: AppViewModel, req: EditorRequest, onDismiss: () -> Unit) {
     val calendars by vm.calendars.collectAsStateWithLifecycle()
     val writable = calendars.filter { it.writable }
     val default = writable.firstOrNull { it.source == Source.PROTON && it.visible }?.id ?: writable.firstOrNull()?.id ?: "local:default"
-    val st = remember(req) { EditorState(req.event, req.date, default) }
+    val synced by vm.synced.collectAsStateWithLifecycle()
+    val metaMap by vm.eventMeta.collectAsStateWithLifecycle()
+    val st = remember(req) { EditorState(req.event, req.date, default, synced.defaultEventReminder, req.event?.let { metaMap[it.uid]?.urgent } ?: false) }
     var error by remember { mutableStateOf<String?>(null) }
     var pickDate by remember { mutableStateOf<String?>(null) } // "start" | "end"
     var pickTime by remember { mutableStateOf<String?>(null) }
@@ -261,7 +304,7 @@ fun EventEditor(vm: AppViewModel, req: EditorRequest, onDismiss: () -> Unit) {
                 Text(if (st.id == null) "New event" else "Edit event", fontWeight = FontWeight.SemiBold, fontSize = 17.sp, color = c.text, modifier = Modifier.weight(1f))
                 OledButton("Save", {
                     val err = st.valid()
-                    if (err != null) error = err else { vm.saveEvent(st.toEdit()); onDismiss() }
+                    if (err != null) error = err else { vm.saveEvent(st.toEdit(), st.urgent); onDismiss() }
                 }, modifier = Modifier.padding(end = 8.dp))
             }
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
@@ -324,6 +367,8 @@ fun EventEditor(vm: AppViewModel, req: EditorRequest, onDismiss: () -> Unit) {
                         })
                     }
                 }
+
+                UrgentRow(st.urgent) { st.urgent = it }
 
                 PlainField(st.location, { st.location = it }, "Location", leadingIcon = Icons.Rounded.LocationOn, modifier = Modifier.padding(top = 16.dp))
                 PlainField(st.notes, { st.notes = it }, "Notes", singleLine = false, leadingIcon = Icons.AutoMirrored.Rounded.Notes)

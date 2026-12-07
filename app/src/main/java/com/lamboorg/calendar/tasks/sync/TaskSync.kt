@@ -124,7 +124,9 @@ class TaskSync(private val g: AppGraph) {
     private suspend fun syncPeer(peer: LanPeer) {
         val pass = passphrase ?: throw SyncConfigException("Set a sync passphrase first")
         val header = localHeader()
-        val local = dbLock.withLock { Merged(g.db.tasks().allIncludingDeleted(), g.db.projects().allIncludingDeleted(), false) }
+        val local = dbLock.withLock {
+            Merged(g.db.tasks().allIncludingDeleted(), g.db.projects().allIncludingDeleted(), g.db.timeEntries().allIncludingDeleted(), g.db.eventMeta().all(), g.prefs.synced.value, false)
+        }
         val blob = SyncCrypto.encrypt(TaskDoc.encode(doc(local)), key(pass, header), header)
         val answer = g.lan.exchange(peer, blob)
         applyMerge(TaskDoc.decode(SyncCrypto.decrypt(answer, key(pass, SyncCrypto.header(answer)))))
@@ -140,31 +142,52 @@ class TaskSync(private val g: AppGraph) {
         return SyncCrypto.encrypt(TaskDoc.encode(doc(result)), key, header)
     }
 
-    private class Merged(val tasks: List<TaskEntity>, val projects: List<com.lamboorg.calendar.data.db.ProjectEntity>, val remoteNeedsUpdate: Boolean)
+    private class Merged(
+        val tasks: List<TaskEntity>,
+        val projects: List<com.lamboorg.calendar.data.db.ProjectEntity>,
+        val timeEntries: List<com.lamboorg.calendar.data.db.TimeEntryEntity>,
+        val eventMeta: List<com.lamboorg.calendar.data.db.EventMetaEntity>,
+        val settings: com.lamboorg.calendar.data.SyncedSettings,
+        val remoteNeedsUpdate: Boolean,
+    )
 
     private suspend fun applyMerge(remote: TaskDoc?): Merged {
         val now = System.currentTimeMillis()
-        var tasksChanged = false
+        var remindersChanged = false
         val result = dbLock.withLock {
             val t = TaskMerge.merge(g.db.tasks().allIncludingDeleted(), remote?.tasks.orEmpty().map { it.toEntity() }, now)
             val p = TaskMerge.mergeProjects(g.db.projects().allIncludingDeleted(), remote?.projects.orEmpty().map { it.toEntity() }, now)
+            val te = TaskMerge.mergeTimeEntries(g.db.timeEntries().allIncludingDeleted(), remote?.timeEntries.orEmpty().map { it.toEntity() }, now)
+            val em = TaskMerge.mergeEventMeta(g.db.eventMeta().all(), remote?.eventMeta.orEmpty().map { it.toEntity() })
+            val st = TaskMerge.mergeSettings(g.prefs.synced.value, remote?.settings?.toSettings())
             if (t.localChanges.isNotEmpty()) g.db.tasks().upsertAll(t.localChanges)
             if (p.localChanges.isNotEmpty()) g.db.projects().upsertAll(p.localChanges)
+            if (te.localChanges.isNotEmpty()) g.db.timeEntries().upsertAll(te.localChanges)
+            if (em.localChanges.isNotEmpty()) g.db.eventMeta().upsertAll(em.localChanges)
+            if (st.localChanged) g.prefs.setSynced(st.merged)
             g.db.tasks().purgeTombstones(now - TaskMerge.TOMBSTONE_TTL_MS)
             g.db.projects().purgeTombstones(now - TaskMerge.TOMBSTONE_TTL_MS)
-            tasksChanged = t.localChanges.isNotEmpty()
-            Merged(t.merged, p.merged, remote == null || t.remoteNeedsUpdate || p.remoteNeedsUpdate)
+            g.db.timeEntries().purgeTombstones(now - TaskMerge.TOMBSTONE_TTL_MS)
+            remindersChanged = t.localChanges.isNotEmpty() || em.localChanges.isNotEmpty()
+            Merged(
+                t.merged, p.merged, te.merged, em.merged, st.merged,
+                remote == null || t.remoteNeedsUpdate || p.remoteNeedsUpdate || te.remoteNeedsUpdate || em.remoteNeedsUpdate || st.remoteNeedsUpdate,
+            )
         }
         // Direct DB writes on purpose: going through the repository would trigger another sync.
-        if (tasksChanged) runCatching { g.reminders.reschedule() }
+        if (remindersChanged) runCatching { g.reminders.reschedule() }
         return result
     }
 
     private fun doc(m: Merged) = TaskDoc(
+        version = 2,
         writtenBy = g.prefs.deviceId,
         writtenAt = System.currentTimeMillis(),
         tasks = m.tasks.map { TaskDto.of(it) },
         projects = m.projects.map { ProjectDto.of(it) },
+        timeEntries = m.timeEntries.map { TimeEntryDto.of(it) },
+        eventMeta = m.eventMeta.map { EventMetaDto.of(it) },
+        settings = SettingsDto.of(m.settings),
     )
 
     /** This device's salt for files it creates (kept so the derived key can be cached). */

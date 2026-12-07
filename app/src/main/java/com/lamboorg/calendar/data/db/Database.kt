@@ -130,9 +130,54 @@ interface SnoozeDao {
     suspend fun removeKey(key: String)
 }
 
+@Dao
+interface TimeEntryDao {
+    @Query("SELECT * FROM time_entries WHERE deleted = 0 ORDER BY startUtc DESC")
+    fun observeActive(): Flow<List<TimeEntryEntity>>
+
+    @Query("SELECT * FROM time_entries")
+    suspend fun allIncludingDeleted(): List<TimeEntryEntity>
+
+    @Query("SELECT * FROM time_entries WHERE endUtc IS NULL AND deleted = 0 LIMIT 1")
+    suspend fun running(): TimeEntryEntity?
+
+    @Query("SELECT * FROM time_entries WHERE uuid = :uuid")
+    suspend fun get(uuid: String): TimeEntryEntity?
+
+    @Upsert
+    suspend fun upsert(e: TimeEntryEntity)
+
+    @Upsert
+    suspend fun upsertAll(list: List<TimeEntryEntity>)
+
+    @Query("DELETE FROM time_entries WHERE deleted = 1 AND deletedAt < :before")
+    suspend fun purgeTombstones(before: Long)
+}
+
+@Dao
+interface EventMetaDao {
+    @Query("SELECT * FROM event_meta")
+    fun observeAll(): Flow<List<EventMetaEntity>>
+
+    @Query("SELECT * FROM event_meta")
+    suspend fun all(): List<EventMetaEntity>
+
+    @Query("SELECT * FROM event_meta WHERE `key` = :key")
+    suspend fun get(key: String): EventMetaEntity?
+
+    @Upsert
+    suspend fun upsert(m: EventMetaEntity)
+
+    @Upsert
+    suspend fun upsertAll(list: List<EventMetaEntity>)
+}
+
 @Database(
-    entities = [CalendarEntity::class, EventEntity::class, TaskEntity::class, SnoozeEntity::class, ProjectEntity::class],
-    version = 2,
+    entities = [
+        CalendarEntity::class, EventEntity::class, TaskEntity::class, SnoozeEntity::class, ProjectEntity::class,
+        TimeEntryEntity::class, EventMetaEntity::class,
+    ],
+    version = 3,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -141,6 +186,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun tasks(): TaskDao
     abstract fun snoozes(): SnoozeDao
     abstract fun projects(): ProjectDao
+    abstract fun timeEntries(): TimeEntryDao
+    abstract fun eventMeta(): EventMetaDao
 
     companion object {
         /** 1 -> 2: projects, and tasks can belong to one. */
@@ -156,9 +203,26 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /** 2 -> 3: urgent tasks, task timer, per-event reminder settings, urgent snoozes. */
+        private val MIGRATION_2_3 = object : androidx.room.migration.Migration(2, 3) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `tasks` ADD COLUMN `urgent` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `snoozes` ADD COLUMN `urgent` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `time_entries` (`uuid` TEXT NOT NULL, `taskUuid` TEXT NOT NULL, `startUtc` INTEGER NOT NULL, " +
+                        "`endUtc` INTEGER, `updatedAt` INTEGER NOT NULL, `deleted` INTEGER NOT NULL, `deletedAt` INTEGER, PRIMARY KEY(`uuid`))",
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_time_entries_taskUuid` ON `time_entries` (`taskUuid`)")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `event_meta` (`key` TEXT NOT NULL, `reminders` TEXT, `urgent` INTEGER NOT NULL, " +
+                        "`updatedAt` INTEGER NOT NULL, PRIMARY KEY(`key`))",
+                )
+            }
+        }
+
         fun create(context: Context): AppDatabase =
             Room.databaseBuilder(context, AppDatabase::class.java, "lamboorg.db")
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .build()
     }
 }

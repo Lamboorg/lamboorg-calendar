@@ -29,6 +29,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.LocalDate
@@ -57,6 +58,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val tasks: StateFlow<List<TaskEntity>> = g.db.tasks().observeActive().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val projects: StateFlow<List<com.lamboorg.calendar.data.db.ProjectEntity>> =
         g.db.projects().observeActive().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val timeEntries: StateFlow<List<com.lamboorg.calendar.data.db.TimeEntryEntity>> =
+        g.db.timeEntries().observeActive().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val eventMeta: StateFlow<Map<String, com.lamboorg.calendar.data.db.EventMetaEntity>> =
+        g.db.eventMeta().observeAll().map { list -> list.associateBy { it.key } }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+    val synced: StateFlow<com.lamboorg.calendar.data.SyncedSettings> = g.prefs.synced
     val sync = g.protonSync.state
     val update = g.updater.state
 
@@ -197,9 +203,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- events ------------------------------------------------------------------
 
-    fun saveEvent(edit: EventEdit) = viewModelScope.launch {
+    fun saveEvent(edit: EventEdit, urgent: Boolean? = null) = viewModelScope.launch {
         runCatching { g.calendars.save(edit) }
-            .onSuccess { _messages.tryEmit(if (edit.id == null) "Event added" else "Event saved") }
+            .onSuccess { saved ->
+                if (urgent != null) {
+                    val meta = g.db.eventMeta().get(saved.uid)
+                    if (meta != null || urgent) g.tasks.setEventMeta(saved.uid, meta?.reminderList(), urgent)
+                }
+                _messages.tryEmit(if (edit.id == null) "Event added" else "Event saved")
+            }
             .onFailure { _messages.tryEmit("Couldn't save: ${it.message}") }
     }
 
@@ -209,9 +221,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- tasks -------------------------------------------------------------------
 
-    fun addTask(title: String, due: Long?, hasTime: Boolean, remindAt: Long?, notes: String = "", projectId: String? = null) = viewModelScope.launch {
+    fun addTask(title: String, due: Long?, hasTime: Boolean, remindAt: Long?, notes: String = "", projectId: String? = null, urgent: Boolean = false) = viewModelScope.launch {
         if (title.isBlank()) return@launch
-        g.tasks.add(title, due, hasTime, remindAt, notes, projectId)
+        g.tasks.add(title, due, hasTime, remindAt, notes, projectId, urgent)
+        _messages.tryEmit("Task added")
     }
 
     fun addProject(name: String, color: Int) = viewModelScope.launch {
@@ -223,17 +236,37 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun moveTask(uuid: String, projectId: String?) = viewModelScope.launch { g.tasks.moveTask(uuid, projectId) }
 
     fun updateTask(t: TaskEntity) = viewModelScope.launch { g.tasks.update(t) }
+
+    // ---- timer, urgent, synced settings ---------------------------------------------
+
+    fun startTimer(uuid: String) = viewModelScope.launch { g.tasks.startTimer(uuid) }
+    fun stopTimer() = viewModelScope.launch { g.tasks.stopTimer() }
+    fun deleteTimeEntry(uuid: String) = viewModelScope.launch { g.tasks.deleteEntry(uuid) }
+
+    /** Our own reminders / Urgent for an event (works on read-only calendars, syncs to the PC). */
+    fun setEventMeta(uid: String, reminders: List<Int>?, urgent: Boolean) = viewModelScope.launch { g.tasks.setEventMeta(uid, reminders, urgent) }
+
+    fun updateSynced(block: (com.lamboorg.calendar.data.SyncedSettings) -> com.lamboorg.calendar.data.SyncedSettings) = g.tasks.updateSynced(block)
+
+    /** Shows the urgent alarm right away (Settings → Try it). */
+    fun testUrgentAlarm() {
+        com.lamboorg.calendar.reminders.Notifications.show(
+            getApplication(),
+            com.lamboorg.calendar.reminders.ReminderItem(
+                key = "test:" + System.currentTimeMillis(), at = System.currentTimeMillis(), kind = com.lamboorg.calendar.reminders.ReminderItem.KIND_TASK,
+                refId = "", title = "Urgent reminder test", text = "Swipe right to turn it off, left to snooze", urgent = true,
+            ),
+        )
+    }
     fun setDone(uuid: String, done: Boolean) = viewModelScope.launch { g.tasks.setDone(uuid, done) }
     fun deleteTask(uuid: String) = viewModelScope.launch { g.tasks.delete(uuid) }
     fun restoreTask(uuid: String) = viewModelScope.launch { g.tasks.restore(uuid) }
 
-    /** Turns a parsed sentence into due / reminder times. */
-    fun schedule(p: ParsedTask, remind: Boolean): Triple<Long?, Boolean, Long?> {
+    /** Turns a parsed sentence into due / reminder times (reminder from the synced default). */
+    fun schedule(p: ParsedTask): Triple<Long?, Boolean, Long?> {
         val date = p.date ?: return Triple(null, false, null)
         val due = LocalDateTime.of(date, p.time ?: LocalTime.of(9, 0)).atZone(zone).toInstant().toEpochMilli()
-        val remindAt = if (!remind) null else if (p.time != null) due
-        else LocalDateTime.of(date, LocalTime.of(9, 0)).atZone(zone).toInstant().toEpochMilli().takeIf { it > System.currentTimeMillis() }
-        return Triple(due, p.time != null, remindAt)
+        return Triple(due, p.time != null, g.tasks.defaultRemind(due))
     }
 
     // ---- voice -------------------------------------------------------------------
@@ -257,14 +290,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         speech.reset()
         val parsed = TaskParser.parse(text)
         if (parsed.title.isBlank()) return parsed
-        val (due, hasTime, remindAt) = schedule(parsed, settings.value.taskReminderOnVoice)
+        val (due, hasTime, remindAt) = schedule(parsed)
         viewModelScope.launch { g.tasks.add(parsed.title, due, hasTime, remindAt) }
         return parsed
     }
 
     /** Creates a task from a parsed sentence and returns it (for "Undo"). */
     suspend fun addParsedNow(p: ParsedTask, projectId: String? = null): TaskEntity {
-        val (due, hasTime, remindAt) = schedule(p, settings.value.taskReminderOnVoice)
+        val (due, hasTime, remindAt) = schedule(p)
         return g.tasks.add(p.title, due, hasTime, remindAt, projectId = projectId)
     }
 
