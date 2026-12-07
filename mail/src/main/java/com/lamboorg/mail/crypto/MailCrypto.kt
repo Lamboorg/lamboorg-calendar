@@ -133,6 +133,26 @@ object MailCrypto {
 
     fun keyPacket(sessionKey: PGPSessionKey, to: PGPPublicKey): ByteArray = Pgp.encryptSessionKey(sessionKey, to)
 
+    /** Armored detached signature over text (canonical line endings), as openpgp.js signs textData. */
+    fun signText(ring: UnlockedRing, text: String): String {
+        val key = ring.signingKey()
+        val gen = org.bouncycastle.openpgp.PGPSignatureGenerator(
+            org.bouncycastle.openpgp.operator.bc.BcPGPContentSignerBuilder(key.publicKey.algorithm, org.bouncycastle.bcpg.HashAlgorithmTags.SHA256),
+        )
+        gen.init(org.bouncycastle.openpgp.PGPSignature.CANONICAL_TEXT_DOCUMENT, key.privateKey)
+        val sub = org.bouncycastle.openpgp.PGPSignatureSubpacketGenerator()
+        sub.setSignatureCreationTime(false, java.util.Date())
+        sub.setIssuerFingerprint(false, key.publicKey)
+        gen.setHashedSubpackets(sub.generate())
+        gen.update(text.toByteArray(Charsets.UTF_8))
+        val sig = gen.generate()
+        val bos = java.io.ByteArrayOutputStream()
+        val aos = org.bouncycastle.bcpg.ArmoredOutputStream(bos)
+        sig.encode(aos)
+        aos.close()
+        return bos.toString("UTF-8")
+    }
+
     fun sessionKeyAlgorithm(sk: PGPSessionKey): String = when (sk.algorithm) {
         7 -> "aes128"
         8 -> "aes192"

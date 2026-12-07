@@ -48,6 +48,16 @@ import com.lamboorg.mail.ui.components.IconBtn
 import com.lamboorg.mail.ui.theme.Inter
 import com.lamboorg.mail.ui.theme.L
 import kotlinx.coroutines.flow.flowOf
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
+import com.lamboorg.mail.contacts.PhoneContacts
+import com.lamboorg.mail.graph
+import com.lamboorg.mail.ui.components.LSwitch
 
 @Composable
 fun ContactsScreen(vm: MailViewModel) {
@@ -79,6 +89,7 @@ fun ContactsScreen(vm: MailViewModel) {
                 decorationBox = { inner -> if (q.isEmpty()) Text("Search contacts", color = c.text3, fontSize = 15.sp); inner() },
             )
         }
+        account?.takeIf { it.kind == com.lamboorg.mail.data.AccountKind.PROTON }?.let { acc -> PhoneSyncCard(vm, acc.email, acc.id) }
         Text(
             "${shown.size} contacts from Proton",
             color = c.text3, fontSize = 13.sp, modifier = Modifier.padding(start = 20.dp, top = 6.dp, bottom = 4.dp),
@@ -99,6 +110,58 @@ fun ContactsScreen(vm: MailViewModel) {
                         Icon(Icons.Rounded.Edit, "Write", tint = c.text2, modifier = Modifier.size(16.dp))
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PhoneSyncCard(vm: MailViewModel, email: String, accountId: String) {
+    val c = L.colors
+    val ctx = LocalContext.current
+    var on by remember(email) { mutableStateOf(PhoneContacts.isOn(ctx, email)) }
+    val status = remember(on) { ctx.graph.prefs.getString("contactsSync_$accountId") }
+    val perms = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
+        if (res.values.all { it }) {
+            PhoneContacts.enable(ctx, email)
+            on = true
+            vm.toast("Syncing contacts with your phone…")
+        } else vm.toast("Contacts permission is needed for this")
+    }
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(c.sunken).padding(14.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Rounded.Sync, null, tint = c.text, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text("Sync with phone contacts", color = c.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                Text("Both ways: edits on the phone go back to Proton (encrypted).", color = c.text3, fontSize = 12.sp)
+            }
+            LSwitch(on, { v ->
+                if (v) {
+                    val granted = listOf(Manifest.permission.READ_CONTACTS, Manifest.permission.WRITE_CONTACTS)
+                        .all { ContextCompat.checkSelfPermission(ctx, it) == PackageManager.PERMISSION_GRANTED }
+                    if (granted) { PhoneContacts.enable(ctx, email); on = true; vm.toast("Syncing contacts with your phone…") }
+                    else perms.launch(arrayOf(Manifest.permission.READ_CONTACTS, Manifest.permission.WRITE_CONTACTS))
+                } else {
+                    PhoneContacts.disable(ctx, email)
+                    on = false
+                    vm.toast("Removed the synced copies from your phone")
+                }
+            })
+        }
+        if (on) {
+            val parts = status?.split('|')
+            val text = when {
+                parts == null -> "Waiting for the first sync…"
+                parts.getOrNull(1) == "ok" -> "Last synced ${com.lamboorg.mail.ui.components.shortTime((parts[0].toLongOrNull() ?: 0) / 1000)}"
+                else -> "Last sync failed: ${parts.getOrNull(1)}"
+            }
+            Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(text, color = c.text3, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                Text(
+                    "Sync now", color = c.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { PhoneContacts.syncNow(email); vm.toast("Syncing…") }.padding(horizontal = 8.dp, vertical = 4.dp),
+                )
             }
         }
     }

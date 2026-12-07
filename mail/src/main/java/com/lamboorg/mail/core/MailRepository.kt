@@ -528,7 +528,10 @@ class MailRepository(private val context: Context, val db: MailDb, val prefs: Pr
         }
         db.accounts().setEventId(acc.id, eventId)
         if (labelsChanged) runCatching { syncFolders(acc) }
-        if (contactsChanged) runCatching { syncContacts(acc) }
+        if (contactsChanged) {
+            runCatching { syncContacts(acc) }
+            runCatching { if (com.lamboorg.mail.contacts.PhoneContacts.isOn(context, acc.email)) com.lamboorg.mail.contacts.PhoneContacts.syncNow(acc.email) }
+        }
         return fresh
     }
 
