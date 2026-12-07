@@ -7,9 +7,11 @@ import com.lamboorg.calendar.crypto.UnlockedRing
 import com.lamboorg.calendar.proton.ProtonException
 import com.lamboorg.calendar.proton.arr
 import com.lamboorg.calendar.proton.int
+import com.lamboorg.calendar.proton.long
 import com.lamboorg.calendar.proton.obj
 import com.lamboorg.calendar.proton.str
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
@@ -44,6 +46,7 @@ class ProtonDriveBackend(private val g: AppGraph) : SyncBackend {
 
     private class Ctx(
         val volumeId: String,
+        val shareId: String,
         val addressId: String,
         val email: String,
         val address: UnlockedRing,
@@ -130,7 +133,7 @@ class ProtonDriveBackend(private val g: AppGraph) : SyncBackend {
             folderLink = findChild(volumeId, root.id, folderHash, TYPE_FOLDER) ?: throw IOException("Couldn't create the Lamboorg folder")
         }
         val folder = Node(folderLink, unlock(folderLink, listOf(root.ring)))
-        return Ctx(volumeId, addressId, email, addressRings.first(), folder, hashKey(folderLink, folder.ring))
+        return Ctx(volumeId, share.str("ShareID") ?: "", addressId, email, addressRings.first(), folder, hashKey(folderLink, folder.ring))
     }
 
     private suspend fun createFolder(volumeId: String, parent: Node, parentHashKey: ByteArray, email: String, address: UnlockedRing) {
@@ -235,27 +238,76 @@ class ProtonDriveBackend(private val g: AppGraph) : SyncBackend {
             if (expectedVersion != null && active != expectedVersion) return false // someone wrote meanwhile
             linkId = existing.obj("Link")?.str("LinkID") ?: throw IOException("No link ID")
             ring = unlock(existing, listOf(c.folder.ring))
-            val res = api.post(
-                "/drive/v2/volumes/${c.volumeId}/files/$linkId/revisions",
-                buildJsonObject {
-                    put("CurrentRevisionID", active)
-                    put("ClientUID", JsonNull)
-                    put("IntendedUploadSize", JsonNull)
-                },
-            )
-            revisionId = res.obj("Revision")?.str("ID") ?: throw IOException("No revision ID")
+            revisionId = newRevision(c, linkId, active)
         }
 
         try {
             uploadAndCommit(c, linkId, revisionId, ring, bytes)
-        } catch (e: Exception) {
-            runCatching {
-                if (draftFile) deleteDraft(c.volumeId, linkId)
-                else api.call("DELETE", "/drive/v2/volumes/${c.volumeId}/files/$linkId/revisions/$revisionId", emptyMap(), null)
+        } catch (e: Throwable) {
+            // Clean up even when the sync got cancelled, or the half-done draft blocks every later upload.
+            withContext(NonCancellable) {
+                runCatching {
+                    if (draftFile) deleteDraft(c.volumeId, linkId)
+                    else deleteRevision(c, linkId, revisionId)
+                }
             }
             throw e
         }
         return true
+    }
+
+    /**
+     * Starts a new revision of the file. An upload that died half-way (app killed, network gone)
+     * leaves a draft revision behind, and Drive refuses new ones while it exists, so stale drafts
+     * get deleted and we try once more.
+     */
+    private suspend fun newRevision(c: Ctx, linkId: String, active: String?): String {
+        suspend fun create(): String = api.post(
+            "/drive/v2/volumes/${c.volumeId}/files/$linkId/revisions",
+            buildJsonObject {
+                put("CurrentRevisionID", active)
+                put("ClientUID", JsonNull)
+                put("IntendedUploadSize", JsonNull)
+            },
+        ).obj("Revision")?.str("ID") ?: throw IOException("No revision ID")
+        return try {
+            create()
+        } catch (e: ProtonException) {
+            if (!isDraftConflict(e)) throw e
+            clearDrafts(c, linkId, e)
+            create()
+        }
+    }
+
+    private fun isDraftConflict(e: ProtonException) =
+        e.code == ALREADY_EXISTS || e.message?.contains("draft", ignoreCase = true) == true
+
+    private suspend fun clearDrafts(c: Ctx, linkId: String, cause: ProtonException) {
+        val listed = runCatching { api.get("/drive/v2/volumes/${c.volumeId}/files/$linkId/revisions") }.getOrNull()
+            ?: c.shareId.takeIf { it.isNotEmpty() }?.let { runCatching { api.get("/drive/shares/$it/files/$linkId/revisions") }.getOrNull() }
+        val stale = LinkedHashSet<String>()
+        var fresh = false
+        val now = System.currentTimeMillis() / 1000
+        for (r in listed?.arr("Revisions").orEmpty()) {
+            val id = r.str("ID") ?: continue
+            if (!isDraft(r)) continue
+            if (now - (r.long("CreateTime") ?: 0) < FRESH_DRAFT_SECONDS) fresh = true else stale += id
+        }
+        if (listed == null) cause.body?.obj("Details")?.str("ConflictDraftRevisionID")?.let { stale += it }
+        if (stale.isEmpty()) {
+            if (fresh) throw IOException("Another device is saving to Proton Drive right now, trying again shortly")
+            throw cause
+        }
+        for (id in stale) runCatching { deleteRevision(c, linkId, id) }
+    }
+
+    private fun isDraft(r: JsonObject): Boolean {
+        val s = r["State"] as? JsonPrimitive ?: return false
+        return s.content == "0" || s.content.equals("draft", ignoreCase = true)
+    }
+
+    private suspend fun deleteRevision(c: Ctx, linkId: String, revisionId: String) {
+        api.call("DELETE", "/drive/v2/volumes/${c.volumeId}/files/$linkId/revisions/$revisionId", emptyMap(), null)
     }
 
     private suspend fun uploadAndCommit(c: Ctx, linkId: String, revisionId: String, ring: UnlockedRing, plain: ByteArray) {
@@ -342,5 +394,6 @@ class ProtonDriveBackend(private val g: AppGraph) : SyncBackend {
         private const val ALREADY_EXISTS = 2500
         private const val NOT_FOUND = 2501
         private const val MAX_BLOCK = 4 * 1024 * 1024
+        private const val FRESH_DRAFT_SECONDS = 90
     }
 }

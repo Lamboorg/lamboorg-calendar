@@ -196,6 +196,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun syncNow() = viewModelScope.launch {
         g.ics.refreshAll().onFailure { _messages.tryEmit(it.message ?: "Couldn't refresh calendar links") }
         g.onDataChanged()
+        if (g.taskSync.enabled()) g.taskSync.syncNow().onFailure { _messages.tryEmit("To-do sync: ${it.message}") }
         if (g.sessions.get() == null) return@launch
         g.protonSync.syncNow().onFailure { _messages.tryEmit("Sync failed: ${it.message}") }
         _session.value = g.sessions.get()

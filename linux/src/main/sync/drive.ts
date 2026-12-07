@@ -35,6 +35,7 @@ const TYPE_FILE = 2
 const ALREADY_EXISTS = 2500
 const NOT_FOUND = 2501
 const MAX_BLOCK = 4 * 1024 * 1024
+const FRESH_DRAFT_SECONDS = 90
 
 interface Node {
   link: Json
@@ -44,6 +45,7 @@ interface Node {
 
 interface Ctx {
   volumeId: string
+  shareId: string
   addressId: string
   email: string
   address: Key
@@ -131,7 +133,7 @@ export class ProtonDriveBackend implements SyncBackend {
       if (!folderLink) throw new Error("Couldn't create the Lamboorg folder")
     }
     const folder = await this.unlockNode(folderLink, [root.key])
-    return { volumeId, addressId: share.AddressID, email, address: addressKeys[0], folder, folderHashKey: await this.hashKey(folderLink, folder.key) }
+    return { volumeId, shareId: share.ShareID ?? '', addressId: share.AddressID, email, address: addressKeys[0], folder, folderHashKey: await this.hashKey(folderLink, folder.key) }
   }
 
   private async createFolder(volumeId: string, parent: Node, parentHashKey: Uint8Array, email: string, address: Key): Promise<void> {
@@ -234,22 +236,64 @@ export class ProtonDriveBackend implements SyncBackend {
       if (expectedVersion && active !== expectedVersion) return false
       linkId = existing.Link.LinkID
       key = (await this.unlockNode(existing, [c.folder.key])).key
-      const res = await this.api.post(`/drive/v2/volumes/${c.volumeId}/files/${linkId}/revisions`, { CurrentRevisionID: active ?? null, ClientUID: null, IntendedUploadSize: null })
-      revisionId = res.Revision?.ID
-      if (!revisionId) throw new Error('Drive returned no revision ID')
+      revisionId = await this.newRevision(c, linkId, active ?? null)
     }
     try {
       await this.uploadAndCommit(c, linkId, revisionId, key, plain)
     } catch (e) {
       try {
         if (draftFile) await this.deleteDraft(c.volumeId, linkId)
-        else await this.api.delete(`/drive/v2/volumes/${c.volumeId}/files/${linkId}/revisions/${revisionId}`)
+        else await this.deleteRevision(c, linkId, revisionId)
       } catch {
         /* best effort */
       }
       throw e
     }
     return true
+  }
+
+  /**
+   * Starts a new revision. An upload that died half-way leaves a draft revision behind and
+   * Drive refuses new ones while it exists, so stale drafts get deleted and we try once more.
+   */
+  private async newRevision(c: Ctx, linkId: string, active: string | null): Promise<string> {
+    const create = async (): Promise<string> => {
+      const res = await this.api.post(`/drive/v2/volumes/${c.volumeId}/files/${linkId}/revisions`, { CurrentRevisionID: active, ClientUID: null, IntendedUploadSize: null })
+      const id: string | undefined = res.Revision?.ID
+      if (!id) throw new Error('Drive returned no revision ID')
+      return id
+    }
+    try {
+      return await create()
+    } catch (e) {
+      if (!(e instanceof ProtonError) || !(e.code === ALREADY_EXISTS || /draft/i.test(e.message))) throw e
+      await this.clearDrafts(c, linkId, e)
+      return create()
+    }
+  }
+
+  private async clearDrafts(c: Ctx, linkId: string, cause: ProtonError): Promise<void> {
+    let listed: Json | null = await this.api.get(`/drive/v2/volumes/${c.volumeId}/files/${linkId}/revisions`).catch(() => null)
+    if (!listed && c.shareId) listed = await this.api.get(`/drive/shares/${c.shareId}/files/${linkId}/revisions`).catch(() => null)
+    const stale = new Set<string>()
+    let fresh = false
+    const now = Date.now() / 1000
+    for (const r of (listed?.Revisions ?? []) as Json[]) {
+      if (!r?.ID || !(r.State === 0 || String(r.State).toLowerCase() === 'draft' || r.State === '0')) continue
+      if (now - (Number(r.CreateTime) || 0) < FRESH_DRAFT_SECONDS) fresh = true
+      else stale.add(r.ID)
+    }
+    const fromDetails: string | undefined = cause.body?.Details?.ConflictDraftRevisionID
+    if (!listed && fromDetails) stale.add(fromDetails)
+    if (!stale.size) {
+      if (fresh) throw new Error('Another device is saving to Proton Drive right now, trying again shortly')
+      throw cause
+    }
+    for (const id of stale) await this.deleteRevision(c, linkId, id).catch(() => undefined)
+  }
+
+  private async deleteRevision(c: Ctx, linkId: string, revisionId: string): Promise<void> {
+    await this.api.delete(`/drive/v2/volumes/${c.volumeId}/files/${linkId}/revisions/${revisionId}`)
   }
 
   private async uploadAndCommit(c: Ctx, linkId: string, revisionId: string, key: Key, plain: Buffer): Promise<void> {

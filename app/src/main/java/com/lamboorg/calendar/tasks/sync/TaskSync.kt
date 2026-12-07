@@ -82,6 +82,7 @@ class TaskSync(private val g: AppGraph) {
     fun requestSync(delayMs: Long = 3000) {
         if (!enabled()) return
         pendingJob?.cancel()
+        TaskSyncWorker.schedule(g.context)
         pendingJob = g.scope.launch {
             delay(delayMs)
             syncNow()

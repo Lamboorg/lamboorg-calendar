@@ -37,15 +37,21 @@ class TaskRepository(private val g: AppGraph) {
         return t
     }
 
+    /**
+     * Timestamp for an edit: now, but always later than the previous one, so a newer change wins
+     * the merge even when another device's clock runs ahead.
+     */
+    private fun after(previous: Long) = maxOf(System.currentTimeMillis(), previous + 1)
+
     suspend fun update(t: TaskEntity) {
-        dao.upsert(t.copy(updatedAt = System.currentTimeMillis()))
+        dao.upsert(t.copy(updatedAt = after(t.updatedAt)))
         g.onDataChanged(tasksChanged = true)
     }
 
     suspend fun setDone(uuid: String, done: Boolean) {
         val t = dao.get(uuid) ?: return
         val now = System.currentTimeMillis()
-        dao.upsert(t.copy(done = done, doneAt = if (done) now else null, doneChangedAt = now))
+        dao.upsert(t.copy(done = done, doneAt = if (done) now else null, doneChangedAt = after(t.doneChangedAt)))
         if (done) stopTimer(uuid, notify = false)
         g.onDataChanged(tasksChanged = true)
     }
@@ -54,7 +60,7 @@ class TaskRepository(private val g: AppGraph) {
     suspend fun delete(uuid: String) {
         val t = dao.get(uuid) ?: return
         val now = System.currentTimeMillis()
-        dao.upsert(t.copy(deleted = true, deletedAt = now, updatedAt = now))
+        dao.upsert(t.copy(deleted = true, deletedAt = now, updatedAt = after(t.updatedAt)))
         stopTimer(uuid, notify = false)
         g.onDataChanged(tasksChanged = true)
     }
@@ -103,13 +109,13 @@ class TaskRepository(private val g: AppGraph) {
 
     suspend fun restore(uuid: String) {
         val t = dao.get(uuid) ?: return
-        dao.upsert(t.copy(deleted = false, deletedAt = null, updatedAt = System.currentTimeMillis()))
+        dao.upsert(t.copy(deleted = false, deletedAt = null, updatedAt = after(t.updatedAt)))
         g.onDataChanged(tasksChanged = true)
     }
 
     suspend fun snoozeReminder(uuid: String, at: Long) {
         val t = dao.get(uuid) ?: return
-        dao.upsert(t.copy(remindAtUtc = at, updatedAt = System.currentTimeMillis()))
+        dao.upsert(t.copy(remindAtUtc = at, updatedAt = after(t.updatedAt)))
         g.onDataChanged(tasksChanged = true)
     }
 
@@ -141,7 +147,7 @@ class TaskRepository(private val g: AppGraph) {
 
     suspend fun moveTask(uuid: String, projectId: String?) {
         val t = dao.get(uuid) ?: return
-        dao.upsert(t.copy(projectId = projectId, updatedAt = System.currentTimeMillis()))
+        dao.upsert(t.copy(projectId = projectId, updatedAt = after(t.updatedAt)))
         g.onDataChanged(tasksChanged = true)
     }
 

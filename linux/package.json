@@ -1,7 +1,7 @@
 {
   "name": "lamboorg-calendar",
   "productName": "Lamboorg Calendar",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Lamboorg Calendar for Linux: projects, to-dos and Proton Calendar, synced end-to-end encrypted with the Android app.",
   "main": "./out/main/index.js",
   "author": "Lamboorg <lamboorg@users.noreply.github.com>",

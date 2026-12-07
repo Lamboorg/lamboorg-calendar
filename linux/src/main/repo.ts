@@ -5,6 +5,9 @@ import { Pending, PROJECT_COLORS } from '@shared/types'
 import { newUid } from './proton/calendar'
 import type { TaskInput } from '@shared/inputs'
 
+/** Timestamp for an edit: now, but always later than the previous one, so a newer change wins even when another device's clock runs ahead. */
+const after = (previous: number): number => Math.max(Date.now(), previous + 1)
+
 /** Task, project and event edits. Every change bumps the timestamps the merge relies on. */
 
 export class Repo {
@@ -64,7 +67,7 @@ export class Repo {
     if (patch.remindAtUtc !== undefined) t.remindAtUtc = patch.remindAtUtc
     if (patch.projectId !== undefined) t.projectId = patch.projectId
     if (patch.urgent !== undefined) t.urgent = patch.urgent
-    t.updatedAt = Date.now()
+    t.updatedAt = after(t.updatedAt)
     this.tasksChanged()
   }
 
@@ -74,7 +77,7 @@ export class Repo {
     const now = Date.now()
     t.done = done
     t.doneAt = done ? now : null
-    t.doneChangedAt = now
+    t.doneChangedAt = after(t.doneChangedAt)
     if (done) this.stopTimer(uuid, false)
     this.tasksChanged()
   }
@@ -85,7 +88,7 @@ export class Repo {
     const now = Date.now()
     t.deleted = true
     t.deletedAt = now
-    t.updatedAt = now
+    t.updatedAt = after(t.updatedAt)
     this.stopTimer(uuid, false)
     this.tasksChanged()
   }
@@ -95,7 +98,7 @@ export class Repo {
     if (!t) return
     t.deleted = false
     t.deletedAt = null
-    t.updatedAt = Date.now()
+    t.updatedAt = after(t.updatedAt)
     this.tasksChanged()
   }
 

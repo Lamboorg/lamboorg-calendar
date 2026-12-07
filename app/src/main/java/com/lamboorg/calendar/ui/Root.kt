@@ -96,6 +96,7 @@ fun Root(vm: AppViewModel, openRequest: MutableStateFlow<OpenRequest?>) {
     val snackbar = remember { SnackbarHostState() }
     val request by openRequest.collectAsStateWithLifecycle()
     val sync by vm.sync.collectAsStateWithLifecycle()
+    val taskSync by vm.taskSyncState.collectAsStateWithLifecycle()
     val session by vm.session.collectAsStateWithLifecycle()
     var showStats by rememberSaveable { mutableStateOf(false) }
     val entries by vm.timeEntries.collectAsStateWithLifecycle()
@@ -143,7 +144,7 @@ fun Root(vm: AppViewModel, openRequest: MutableStateFlow<OpenRequest?>) {
                         Icon(Icons.Rounded.Insights, "Stats", tint = c.text2, modifier = Modifier.size(21.dp))
                     }
                 }
-                SyncButton(sync.running, session != null && sync.error != null) { vm.syncNow() }
+                SyncButton(sync.running || taskSync.running, session != null && sync.error != null, taskSync.error != null) { vm.syncNow() }
             }
             // The task you're working on, on every screen.
             if (running != null) {
@@ -197,13 +198,14 @@ private fun ShortSnackbar(data: SnackbarData) {
 }
 
 @Composable
-private fun SyncButton(running: Boolean, error: Boolean, onClick: () -> Unit) {
+private fun SyncButton(running: Boolean, calendarError: Boolean, todoError: Boolean, onClick: () -> Unit) {
+    val error = calendarError || todoError
     val c = L.colors
     val angle = if (running) {
         val t = rememberInfiniteTransition(label = "sync")
         t.animateFloat(0f, -360f, infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Restart), label = "spin").value
     } else 0f
-    Labeled(if (error) "Sync problem: tap to retry" else if (running) "Syncing…" else "Sync with Proton") {
+    Labeled(if (todoError && !calendarError) "To-do sync problem: tap to retry" else if (error) "Sync problem: tap to retry" else if (running) "Syncing…" else "Sync with Proton") {
         Box(Modifier.size(40.dp).clip(CircleShape).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
             Icon(
                 if (error) Icons.Rounded.SyncProblem else Icons.Rounded.Sync, "Sync",
