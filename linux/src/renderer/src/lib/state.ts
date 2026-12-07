@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import type { Settings, Snapshot } from '@shared/types'
-import { DEFAULT_SETTINGS } from '@shared/types'
+import { DEFAULT_SETTINGS, DEFAULT_SYNCED } from '@shared/types'
 import { bridge, call } from './api'
 
 /** A tiny observable value shared by components. */
@@ -23,6 +23,9 @@ export class Observable<T> {
 const EMPTY: Snapshot = {
   tasks: [],
   projects: [],
+  timeEntries: [],
+  eventMeta: [],
+  synced: DEFAULT_SYNCED,
   calendars: [],
   account: null,
   calendarSync: { running: false, lastSync: 0, error: null },

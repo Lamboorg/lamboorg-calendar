@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, powerMonitor, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, powerMonitor, session, shell } from 'electron'
 import type { Api, Channel, Events } from '@shared/bridge'
 import type { Settings, SignInStep, Snapshot } from '@shared/types'
 import { expandRange } from '@shared/instances'
@@ -13,6 +13,8 @@ import { TaskSync } from './sync/taskSync'
 import { Reminders } from './reminders'
 import { Updater } from './updater'
 import { Repo } from './repo'
+import { Alarms } from './alarm'
+import { loadModel } from './voice'
 import { appIcon, AppTray, createMainWindow, openVerificationWindow, setAutostart } from './window'
 
 if (!app.requestSingleInstanceLock()) {
@@ -49,6 +51,10 @@ app.on('second-instance', (_e, argv) => {
 })
 
 void app.whenReady().then(() => {
+  // Microphone only for our own window (hold-to-talk); nothing else is granted.
+  session.defaultSession.setPermissionRequestHandler((wc, permission, cb) => cb(permission === 'media' && !!win && wc === win.webContents))
+  session.defaultSession.setPermissionCheckHandler((wc, permission) => permission === 'media' && !!win && wc === win.webContents)
+
   const store = new Store()
   const secrets = new Secrets()
 
@@ -84,7 +90,12 @@ void app.whenReady().then(() => {
 
   const calSync = new ProtonCalendarSync(store, sessions, proton, pushSnapshot)
   const taskSync = new TaskSync(store, secrets, api, keyring, pushSnapshot)
-  const reminders = new Reminders(store, appIcon, (target) => {
+  let repoRef: Repo | null = null
+  const alarms = new Alarms(appIcon, (info, action, minutes) => {
+    if (action === 'snooze') reminders.snooze(info, true, minutes)
+    else if (action === 'done' && info.taskId) repoRef?.setDone(info.taskId, true)
+  })
+  const reminders = new Reminders(store, appIcon, alarms, (target) => {
     showWindow()
     send('open', target)
   })
@@ -101,6 +112,7 @@ void app.whenReady().then(() => {
     () => taskSync.requestSync(),
     (push) => push && requestCalendarSync()
   )
+  repoRef = repo
 
   // ---- sign-in ----------------------------------------------------------------
 
@@ -173,6 +185,9 @@ void app.whenReady().then(() => {
     return {
       tasks: store.tasks.filter((t) => !t.deleted),
       projects: store.projects.filter((p) => !p.deleted),
+      timeEntries: store.timeEntries.filter((e) => !e.deleted),
+      eventMeta: store.eventMeta,
+      synced: store.synced,
       calendars: [...store.calendars].sort((a, b) => a.sortOrder - b.sortOrder),
       account: s ? { email: s.email ?? '' } : null,
       calendarSync: { running: calSync.running, lastSync: store.meta.calendarLastSync, error: store.meta.calendarError },
@@ -226,6 +241,24 @@ void app.whenReady().then(() => {
     'task:delete': (uuid) => repo.deleteTask(uuid),
     'task:restore': (uuid) => repo.restoreTask(uuid),
     'task:clearDone': (projectId) => repo.clearDone(projectId),
+    'timer:start': (uuid) => repo.startTimer(uuid),
+    'timer:stop': () => repo.stopTimer(),
+    'timer:deleteEntry': (uuid) => repo.deleteEntry(uuid),
+    'synced:update': (patch) => repo.updateSynced(patch),
+    'cal:setMeta': (uid, patch) => repo.setEventMeta(uid, patch),
+    'voice:model': (lang) => loadModel(lang, (text) => send('voiceProgress', text)),
+    'alarm:test': () =>
+      alarms.show({
+        key: 'test:' + Date.now(),
+        title: 'Urgent reminder test',
+        body: 'Swipe right to turn it off, left to snooze',
+        at: Date.now(),
+        kind: 'task',
+        taskId: null,
+        open: { kind: 'quickAdd' } as never,
+        snoozeMinutes: store.synced.snoozeMinutes,
+        color: '#e11d2e'
+      }),
 
     'project:add': (name, color) => repo.addProject(name, color).uuid,
     'project:update': (uuid, patch) => repo.updateProject(uuid, patch),

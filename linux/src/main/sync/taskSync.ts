@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import type { LanPeer, TaskSyncStatus } from '@shared/types'
-import { decodeDoc, encodeDoc, mergeProjects, mergeTasks, type TaskDoc } from '@shared/merge'
+import { decodeDoc, encodeDoc, mergeEventMeta, mergeProjects, mergeSettings, mergeTasks, mergeTimeEntries, type TaskDoc } from '@shared/merge'
 import type { Secrets, Store } from '../store'
 import { decrypt, DEFAULT_ITERATIONS, deriveKey, encrypt, newHeader, readHeader, WrongPassphraseError, type Header } from './crypto'
 import { HttpFileBackend, LocalFileBackend, SyncConfigError, type SyncBackend } from './backends'
@@ -134,7 +134,7 @@ export class TaskSync {
       const remoteDoc = remote ? decodeDoc(decrypt(remote.bytes, key).toString('utf8')) : null
       const result = this.applyMerge(remoteDoc)
       if (remote && !result.remoteNeedsUpdate) return
-      const blob = encrypt(Buffer.from(encodeDoc(this.store.tasks, this.store.projects, this.store.meta.deviceId)), key, header)
+      const blob = encrypt(Buffer.from(this.encode()), key, header)
       if (await b.write(blob, remote?.version ?? null, !remote)) return
     }
     throw new Error('Someone else kept writing at the same time, try again')
@@ -144,7 +144,7 @@ export class TaskSync {
     const pass = this.passphrase
     if (!pass) throw new SyncConfigError('Set a sync passphrase first')
     const header = this.localHeader()
-    const blob = encrypt(Buffer.from(encodeDoc(this.store.tasks, this.store.projects, this.store.meta.deviceId)), await this.key(pass, header), header)
+    const blob = encrypt(Buffer.from(this.encode()), await this.key(pass, header), header)
     const answer = await this.lan.exchange(peer, blob)
     this.applyMerge(decodeDoc(decrypt(answer, await this.key(pass, readHeader(answer))).toString('utf8')))
   }
@@ -159,25 +159,39 @@ export class TaskSync {
     this.store.meta.taskLastSync = Date.now()
     this.store.meta.taskError = null
     this.onState()
-    return encrypt(Buffer.from(encodeDoc(this.store.tasks, this.store.projects, this.store.meta.deviceId)), key, header)
+    return encrypt(Buffer.from(this.encode()), key, header)
+  }
+
+  private encode(): string {
+    const s = this.store
+    return encodeDoc({ tasks: s.tasks, projects: s.projects, timeEntries: s.timeEntries, eventMeta: s.eventMeta, synced: s.synced }, s.meta.deviceId)
   }
 
   private applyMerge(remote: TaskDoc | null): { remoteNeedsUpdate: boolean } {
     const now = Date.now()
-    const t = mergeTasks(this.store.tasks, remote?.tasks ?? [], now)
-    const p = mergeProjects(this.store.projects, remote?.projects ?? [], now)
-    const changed = t.localChanges.length > 0 || p.localChanges.length > 0 || t.merged.length !== this.store.tasks.length || p.merged.length !== this.store.projects.length
-    if (changed) {
-      this.store.tasks = t.merged
-      this.store.projects = p.merged
+    const s = this.store
+    const t = mergeTasks(s.tasks, remote?.tasks ?? [], now)
+    const p = mergeProjects(s.projects, remote?.projects ?? [], now)
+    const te = mergeTimeEntries(s.timeEntries, remote?.timeEntries ?? [], now)
+    const em = mergeEventMeta(s.eventMeta, remote?.eventMeta ?? [])
+    const st = mergeSettings(s.synced, remote?.settings ?? null)
+    const tasksChanged =
+      t.localChanges.length > 0 || p.localChanges.length > 0 || te.localChanges.length > 0 || t.merged.length !== s.tasks.length || p.merged.length !== s.projects.length || te.merged.length !== s.timeEntries.length
+    const calendarChanged = em.localChanges.length > 0
+    if (tasksChanged || calendarChanged || st.localChanged) {
+      s.tasks = t.merged
+      s.projects = p.merged
+      s.timeEntries = te.merged
+      s.eventMeta = em.merged
+      s.synced = st.merged
       this.applying = true
       try {
-        this.store.changed({ tasks: true })
+        s.changed({ tasks: tasksChanged || st.localChanged, calendar: calendarChanged })
       } finally {
         this.applying = false
       }
     }
-    return { remoteNeedsUpdate: remote == null || t.remoteNeedsUpdate || p.remoteNeedsUpdate }
+    return { remoteNeedsUpdate: remote == null || t.remoteNeedsUpdate || p.remoteNeedsUpdate || te.remoteNeedsUpdate || em.remoteNeedsUpdate || st.remoteNeedsUpdate }
   }
 
   private localHeader(): Header {

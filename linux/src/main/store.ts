@@ -2,8 +2,8 @@ import { app, safeStorage } from 'electron'
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync, chmodSync } from 'node:fs'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import type { CalEvent, Calendar, Project, Settings, Task } from '@shared/types'
-import { DEFAULT_SETTINGS } from '@shared/types'
+import type { CalEvent, Calendar, EventMeta, Project, Settings, SyncedSettings, Task, TimeEntry } from '@shared/types'
+import { DEFAULT_SETTINGS, DEFAULT_SYNCED } from '@shared/types'
 
 /** Where everything lives: ~/.config/Lamboorg Calendar (or $XDG_CONFIG_HOME). */
 export const dataDir = () => app.getPath('userData')
@@ -33,11 +33,26 @@ export interface Meta {
   emptyStreaks: Record<string, number>
   /** Times at which reminders were already shown (key -> ms), so restarts don't repeat them. */
   fired: Record<string, number>
+  /** Snoozed reminders waiting to come back. */
+  snoozes: Snooze[]
+}
+
+export interface Snooze {
+  key: string
+  at: number
+  title: string
+  body: string
+  urgent: boolean
+  open: { kind: 'task'; id: string } | { kind: 'event'; date: string }
+  taskId: string | null
 }
 
 interface DataFile {
   tasks: Task[]
   projects: Project[]
+  timeEntries: TimeEntry[]
+  eventMeta: EventMeta[]
+  synced: SyncedSettings
   calendars: Calendar[]
   events: CalEvent[]
   meta: Meta
@@ -49,6 +64,9 @@ type Listener = (what: { tasks?: boolean; calendar?: boolean; settings?: boolean
 export class Store {
   tasks: Task[] = []
   projects: Project[] = []
+  timeEntries: TimeEntry[] = []
+  eventMeta: EventMeta[] = []
+  synced: SyncedSettings = { ...DEFAULT_SYNCED }
   calendars: Calendar[] = []
   events: CalEvent[] = []
   meta: Meta
@@ -58,8 +76,11 @@ export class Store {
 
   constructor() {
     const d = readJson<Partial<DataFile>>(this.file, {})
-    this.tasks = d.tasks ?? []
+    this.tasks = (d.tasks ?? []).map((t) => ({ ...t, urgent: t.urgent ?? false }))
     this.projects = d.projects ?? []
+    this.timeEntries = d.timeEntries ?? []
+    this.eventMeta = d.eventMeta ?? []
+    this.synced = { ...DEFAULT_SYNCED, ...(d.synced ?? {}) }
     this.calendars = d.calendars ?? []
     this.events = d.events ?? []
     this.meta = {
@@ -69,7 +90,8 @@ export class Store {
       taskLastSync: d.meta?.taskLastSync ?? 0,
       taskError: d.meta?.taskError ?? null,
       emptyStreaks: d.meta?.emptyStreaks ?? {},
-      fired: d.meta?.fired ?? {}
+      fired: d.meta?.fired ?? {},
+      snoozes: d.meta?.snoozes ?? []
     }
     const s = readJson<Partial<Settings>>(this.settingsFile, {})
     this.settings = { ...DEFAULT_SETTINGS, ...s, taskSync: { ...DEFAULT_SETTINGS.taskSync, ...(s.taskSync ?? {}) } }
@@ -98,7 +120,7 @@ export class Store {
     const write = () => {
       const cutoff = Date.now() - 3 * 86_400_000
       for (const [k, t] of Object.entries(this.meta.fired)) if (t < cutoff) delete this.meta.fired[k]
-      writeJsonAtomic(this.file, { tasks: this.tasks, projects: this.projects, calendars: this.calendars, events: this.events, meta: this.meta })
+      writeJsonAtomic(this.file, { tasks: this.tasks, projects: this.projects, timeEntries: this.timeEntries, eventMeta: this.eventMeta, synced: this.synced, calendars: this.calendars, events: this.events, meta: this.meta })
     }
     if (now) write()
     else this.saveTimer = setTimeout(write, 400)
@@ -106,6 +128,11 @@ export class Store {
 
   flush(): void {
     if (this.saveTimer) this.save(true)
+  }
+
+  /** Event reminder settings by iCal UID. */
+  metaFor(uid: string): EventMeta | undefined {
+    return this.eventMeta.find((m) => m.key === uid)
   }
 
   updateSettings(patch: Partial<Settings>): Settings {

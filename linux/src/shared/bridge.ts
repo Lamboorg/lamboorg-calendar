@@ -1,4 +1,4 @@
-import type { CalEvent, EventInstance, Settings, Snapshot, UpdateStatus } from './types'
+import type { CalEvent, EventInstance, Settings, Snapshot, SyncedSettings, UpdateStatus } from './types'
 import type { TaskInput } from './inputs'
 
 /** Everything the UI can ask the main process for. */
@@ -15,6 +15,13 @@ export interface Api {
   'task:delete'(uuid: string): void
   'task:restore'(uuid: string): void
   'task:clearDone'(projectId: string | null | ''): number
+  'timer:start'(taskUuid: string): void
+  'timer:stop'(): void
+  'timer:deleteEntry'(uuid: string): void
+  'synced:update'(patch: Partial<Omit<SyncedSettings, 'updatedAt'>>): SyncedSettings
+  'cal:setMeta'(uid: string, patch: { reminders?: number[] | null; urgent?: boolean }): void
+  'alarm:test'(): void
+  'voice:model'(lang: 'en' | 'ja'): Uint8Array
 
   'project:add'(name: string, color?: number): string
   'project:update'(uuid: string, patch: { name?: string; color?: number; archived?: boolean }): void
@@ -65,11 +72,14 @@ export interface Events {
   open: { kind: 'task'; id: string } | { kind: 'event'; date: string } | { kind: 'quickAdd' }
   maximized: boolean
   settings: Settings
+  voiceProgress: string
 }
 
-export const EVENT_NAMES: (keyof Events)[] = ['snapshot', 'calendarChanged', 'update', 'open', 'maximized', 'settings']
+export const EVENT_NAMES: (keyof Events)[] = ['snapshot', 'calendarChanged', 'update', 'open', 'maximized', 'settings', 'voiceProgress']
 
 export interface Bridge {
   invoke<K extends Channel>(channel: K, ...args: Parameters<Api[K]>): Promise<ReturnType<Api[K]>>
+  /** Only from the full-screen alarm window. */
+  alarm(action: 'dismiss' | 'snooze' | 'done', minutes: number): void
   on<K extends keyof Events>(event: K, cb: (payload: Events[K]) => void): () => void
 }

@@ -5,4 +5,5 @@ export interface TaskInput {
   dueHasTime?: boolean
   remindAtUtc?: number | null
   projectId?: string | null
+  urgent?: boolean
 }

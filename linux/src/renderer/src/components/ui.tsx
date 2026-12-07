@@ -189,15 +189,44 @@ interface Toast {
 const toastState = new Observable<Toast[]>([])
 let nextId = 1
 
+/** Short messages at the top: 2 s (errors 5 s, with Undo 4 s). Swipe or click × to dismiss. */
 export function toast(message: string, kind: Toast['kind'] = 'info', action?: Toast['action']): void {
   const t: Toast = { id: nextId++, kind, message, action }
-  toastState.set([...toastState.get().slice(-3), t])
-  setTimeout(() => dismiss(t.id), kind === 'error' ? 7000 : action ? 6000 : 3500)
+  toastState.set([...toastState.get().slice(-2), t])
+  setTimeout(() => dismiss(t.id), kind === 'error' ? 5000 : action ? 4000 : 2000)
 }
 export const toastError = (e: unknown) => toast(e instanceof Error ? e.message : String(e), 'error')
 
 function dismiss(id: number) {
   toastState.set(toastState.get().filter((t) => t.id !== id))
+}
+
+function SwipeToast({ t, children }: { t: Toast; children: ReactNode }) {
+  const [dx, setDx] = useState(0)
+  const start = useRef<number | null>(null)
+  return (
+    <div
+      className={`toast toast--${t.kind}${start.current != null ? ' is-dragging' : ''}`}
+      style={{ transform: `translateX(${dx}px)`, opacity: Math.max(0, 1 - Math.abs(dx) / 160) }}
+      onPointerDown={(e) => {
+        if ((e.target as HTMLElement).closest('button')) return
+        start.current = e.clientX
+        e.currentTarget.setPointerCapture(e.pointerId)
+      }}
+      onPointerMove={(e) => start.current != null && setDx(e.clientX - start.current)}
+      onPointerUp={() => {
+        start.current = null
+        if (Math.abs(dx) > 70) dismiss(t.id)
+        else setDx(0)
+      }}
+      onPointerCancel={() => {
+        start.current = null
+        setDx(0)
+      }}
+    >
+      {children}
+    </div>
+  )
 }
 
 /** Menus, dialogs and toasts live here, once, at the root. */
@@ -212,7 +241,7 @@ export function Overlays() {
       {createPortal(
         <div className="toasts">
           {toasts.map((t) => (
-            <div key={t.id} className={`toast toast--${t.kind}`}>
+            <SwipeToast key={t.id} t={t}>
               <span className="toast__icon">{t.kind === 'error' ? <CircleAlert size={15} /> : <Check size={15} />}</span>
               <span className="toast__msg">{t.message}</span>
               {t.action && (
@@ -229,7 +258,7 @@ export function Overlays() {
               <button className="toast__close" onClick={() => dismiss(t.id)} aria-label="Dismiss">
                 <X size={13} />
               </button>
-            </div>
+            </SwipeToast>
           ))}
         </div>,
         document.body

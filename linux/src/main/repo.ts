@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { Store } from './store'
-import type { CalEvent, Calendar, Project, Task } from '@shared/types'
+import type { CalEvent, Calendar, EventMeta, Project, SyncedSettings, Task, TimeEntry } from '@shared/types'
 import { Pending, PROJECT_COLORS } from '@shared/types'
 import { newUid } from './proton/calendar'
 import type { TaskInput } from '@shared/inputs'
@@ -21,15 +21,24 @@ export class Repo {
 
   // ---- tasks ------------------------------------------------------------------
 
+  /** Reminder time for a due date from the synced default ("at due time", "15 min before", none). */
+  defaultRemind(dueUtc: number | null): number | null {
+    const m = this.store.synced.defaultTaskReminder
+    if (dueUtc == null || m == null) return null
+    const at = dueUtc - m * 60_000
+    return at > Date.now() ? at : null
+  }
+
   addTask(input: TaskInput): Task {
     const now = Date.now()
+    const due = input.dueUtc ?? null
     const t: Task = {
       uuid: randomUUID(),
       title: input.title.trim(),
       notes: input.notes ?? '',
-      dueUtc: input.dueUtc ?? null,
+      dueUtc: due,
       dueHasTime: input.dueHasTime ?? false,
-      remindAtUtc: input.remindAtUtc ?? null,
+      remindAtUtc: input.remindAtUtc !== undefined ? input.remindAtUtc : this.defaultRemind(due),
       done: false,
       doneAt: null,
       createdAt: now,
@@ -37,7 +46,8 @@ export class Repo {
       doneChangedAt: now,
       deleted: false,
       deletedAt: null,
-      projectId: input.projectId && this.store.projects.some((p) => p.uuid === input.projectId && !p.deleted) ? input.projectId : null
+      projectId: input.projectId && this.store.projects.some((p) => p.uuid === input.projectId && !p.deleted) ? input.projectId : null,
+      urgent: input.urgent ?? false
     }
     this.store.tasks.push(t)
     this.tasksChanged()
@@ -53,6 +63,7 @@ export class Repo {
     if (patch.dueHasTime !== undefined) t.dueHasTime = patch.dueHasTime
     if (patch.remindAtUtc !== undefined) t.remindAtUtc = patch.remindAtUtc
     if (patch.projectId !== undefined) t.projectId = patch.projectId
+    if (patch.urgent !== undefined) t.urgent = patch.urgent
     t.updatedAt = Date.now()
     this.tasksChanged()
   }
@@ -64,6 +75,7 @@ export class Repo {
     t.done = done
     t.doneAt = done ? now : null
     t.doneChangedAt = now
+    if (done) this.stopTimer(uuid, false)
     this.tasksChanged()
   }
 
@@ -74,6 +86,7 @@ export class Repo {
     t.deleted = true
     t.deletedAt = now
     t.updatedAt = now
+    this.stopTimer(uuid, false)
     this.tasksChanged()
   }
 
@@ -100,6 +113,71 @@ export class Repo {
     }
     if (n) this.tasksChanged()
     return n
+  }
+
+  // ---- timer -------------------------------------------------------------------
+
+  running(): TimeEntry | undefined {
+    return this.store.timeEntries.find((e) => e.endUtc == null && !e.deleted)
+  }
+
+  /** Starts working on a task; any other running timer stops (one at a time). */
+  startTimer(taskUuid: string): void {
+    const now = Date.now()
+    const cur = this.running()
+    if (cur?.taskUuid === taskUuid) return
+    if (cur) {
+      cur.endUtc = now
+      cur.updatedAt = now
+    }
+    this.store.timeEntries.push({ uuid: randomUUID(), taskUuid, startUtc: now, endUtc: null, updatedAt: now, deleted: false, deletedAt: null })
+    this.tasksChanged()
+  }
+
+  stopTimer(taskUuid?: string, notify = true): void {
+    const cur = this.running()
+    if (!cur || (taskUuid && cur.taskUuid !== taskUuid)) return
+    const now = Date.now()
+    cur.endUtc = now
+    cur.updatedAt = now
+    // Under 20 seconds is a misclick, not work.
+    if (now - cur.startUtc < 20_000) {
+      cur.deleted = true
+      cur.deletedAt = now
+    }
+    if (notify) this.tasksChanged()
+  }
+
+  deleteEntry(uuid: string): void {
+    const e = this.store.timeEntries.find((x) => x.uuid === uuid)
+    if (!e) return
+    const now = Date.now()
+    e.deleted = true
+    e.deletedAt = now
+    e.updatedAt = now
+    this.tasksChanged()
+  }
+
+  // ---- synced settings + event reminders ----------------------------------------
+
+  updateSynced(patch: Partial<Omit<SyncedSettings, 'updatedAt'>>): SyncedSettings {
+    this.store.synced = { ...this.store.synced, ...patch, updatedAt: Date.now() }
+    this.tasksChanged()
+    return this.store.synced
+  }
+
+  /** Our own reminder/urgent settings for an event (any calendar, read-only included). */
+  setEventMeta(uid: string, patch: { reminders?: number[] | null; urgent?: boolean }): void {
+    let m: EventMeta | undefined = this.store.metaFor(uid)
+    if (!m) {
+      m = { key: uid, reminders: null, urgent: false, updatedAt: 0 }
+      this.store.eventMeta.push(m)
+    }
+    if (patch.reminders !== undefined) m.reminders = patch.reminders ? [...new Set(patch.reminders)].sort((a, b) => a - b) : null
+    if (patch.urgent !== undefined) m.urgent = patch.urgent
+    m.updatedAt = Date.now()
+    this.store.changed({ calendar: true })
+    this.onTasksChanged()
   }
 
   // ---- projects ---------------------------------------------------------------
@@ -230,7 +308,7 @@ export class Repo {
         rrule: input.rrule ?? null,
         exdates: [],
         recurrenceId: null,
-        reminders: input.reminders ?? null,
+        reminders: input.reminders !== undefined ? input.reminders : this.store.synced.defaultEventReminder,
         status: 'CONFIRMED',
         sequence: 0,
         createdUtc: now,

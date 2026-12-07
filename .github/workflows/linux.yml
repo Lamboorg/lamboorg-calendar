@@ -1,0 +1,64 @@
+name: Linux AppImage
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'linux/**'
+      - 'app/src/test/resources/linux-sync-vector*.lmb'
+      - '.github/workflows/linux.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: linux
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: linux/package-lock.json
+
+      - run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Tests (parser, merge, sync file, iCal, SRP, Android interop)
+        run: npm test
+
+      - name: Build AppImage
+        run: npm run dist
+
+      - name: Version
+        id: v
+        run: |
+          echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Lamboorg-Calendar-AppImage
+          path: linux/dist/*.AppImage
+
+      - name: Release (only when the version is new)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="linux-v${{ steps.v.outputs.version }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "$TAG already released"
+            exit 0
+          fi
+          # Not marked "latest": the phone app updates from the latest (APK) release.
+          gh release create "$TAG" dist/*.AppImage \
+            --title "Lamboorg Calendar for Linux ${{ steps.v.outputs.version }}" \
+            --notes "AppImage for Linux. Download, make it executable (chmod +x), run. Updates itself from here." \
+            --latest=false

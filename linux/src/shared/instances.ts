@@ -32,6 +32,7 @@ export function expandRange(
     const rule = e.recurrenceId == null ? parseRule(e.rrule) : null
     const make = (s: number): EventInstance => ({
       key: `${e.id}@${s}`,
+      uid: e.uid,
       eventId: e.id,
       calendarId: e.calendarId,
       title: e.title,

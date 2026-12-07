@@ -22,7 +22,59 @@ export interface Task {
   deletedAt: number | null
   /** null = Inbox */
   projectId: string | null
+  /** Urgent: the reminder rings as a full-screen alarm. */
+  urgent: boolean
 }
+
+/** One stretch of work on a task (the timer). endUtc null = still running. */
+export interface TimeEntry {
+  uuid: string
+  taskUuid: string
+  startUtc: number
+  endUtc: number | null
+  updatedAt: number
+  deleted: boolean
+  deletedAt: number | null
+}
+
+/**
+ * Our own reminder settings for a calendar event, keyed by the event's iCal UID. Works for
+ * read-only calendars too, and travels in the sync file.
+ */
+export interface EventMeta {
+  key: string
+  /** Minutes before start; null = use the event's / calendar's own reminders. */
+  reminders: number[] | null
+  urgent: boolean
+  updatedAt: number
+}
+
+/** Settings shared by all your devices through the sync file. */
+export interface SyncedSettings {
+  /** Minutes before due for new tasks (0 = at due time, date-only tasks: 09:00); null = none. */
+  defaultTaskReminder: number | null
+  /** Minutes before start for new events; null = the calendar's own defaults. */
+  defaultEventReminder: number[] | null
+  /** Snooze length for alarms and reminders, minutes. */
+  snoozeMinutes: number
+  updatedAt: number
+}
+
+/** What the full-screen alarm shows. */
+export interface AlarmInfo {
+  key: string
+  title: string
+  body: string
+  /** When the event starts / the task is due, for the big clock line. */
+  at: number
+  kind: 'task' | 'event'
+  taskId: string | null
+  open: { kind: 'task'; id: string } | { kind: 'event'; date: string }
+  snoozeMinutes: number
+  color: string
+}
+
+export const DEFAULT_SYNCED: SyncedSettings = { defaultTaskReminder: 0, defaultEventReminder: null, snoozeMinutes: 10, updatedAt: 0 }
 
 export interface Project {
   uuid: string
@@ -96,6 +148,7 @@ export interface CalEvent {
 /** One occurrence of an event, ready to draw. */
 export interface EventInstance {
   key: string
+  uid: string
   eventId: string
   calendarId: string
   title: string
@@ -131,6 +184,8 @@ export interface Settings {
   tooltipDelay: number
   /** Show finished tasks at the bottom of lists. */
   showDone: boolean
+  /** Language for hold-to-talk. */
+  voiceLang: 'en' | 'ja'
   taskSync: TaskSyncConfig
 }
 
@@ -144,6 +199,7 @@ export const DEFAULT_SETTINGS: Settings = {
   clock24: true,
   tooltipDelay: 600,
   showDone: true,
+  voiceLang: 'en',
   taskSync: { method: 'off', url: '', user: '', filePath: '', lan: true }
 }
 
@@ -189,6 +245,9 @@ export interface UpdateStatus {
 export interface Snapshot {
   tasks: Task[]
   projects: Project[]
+  timeEntries: TimeEntry[]
+  eventMeta: EventMeta[]
+  synced: SyncedSettings
   calendars: Calendar[]
   account: Account | null
   calendarSync: SyncState

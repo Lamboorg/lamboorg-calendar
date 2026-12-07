@@ -9,6 +9,9 @@ const bridge: Bridge = {
     if (!r.ok) throw new Error(r.error)
     return r.value
   },
+  alarm(action, minutes) {
+    ipcRenderer.send('alarm', action, minutes)
+  },
   on(event, cb) {
     if (!EVENT_NAMES.includes(event)) return () => {}
     const listener = (_e: Electron.IpcRendererEvent, payload: unknown) => cb(payload as never)

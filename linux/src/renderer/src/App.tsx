@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { CalendarDays, LayoutDashboard, ListChecks, Moon, RefreshCw, Settings as SettingsIcon, Sun } from 'lucide-react'
+import { BarChart3, CalendarDays, LayoutDashboard, ListChecks, Moon, Pause, RefreshCw, Settings as SettingsIcon, Sun } from 'lucide-react'
 import { bridge, call } from './lib/api'
 import { updateSettings, useSettings, useSnapshot } from './lib/state'
 import { Tooltip } from './components/Tooltip'
@@ -7,16 +7,21 @@ import { LogoMark } from './components/Logo'
 import { WindowControls } from './components/WindowControls'
 import { Overlays, toast } from './components/ui'
 import { ProjectsView } from './views/ProjectsView'
-import { TasksView, type Scope } from './views/TasksView'
+import { TasksView } from './views/TasksView'
+import type { Scope } from './lib/tasks'
 import { CalendarView } from './views/CalendarView'
 import { SettingsView } from './views/SettingsView'
+import { StatsView } from './views/StatsView'
+import { clockDuration, runningEntry } from './lib/tasks'
+import { useNow } from './lib/hooks'
 
-type Section = 'projects' | 'tasks' | 'calendar' | 'settings'
+type Section = 'projects' | 'tasks' | 'calendar' | 'stats' | 'settings'
 
 const NAV: { id: Section; label: string; icon: typeof LayoutDashboard; hint: string }[] = [
   { id: 'projects', label: 'Projects', icon: LayoutDashboard, hint: 'Alt+1' },
   { id: 'tasks', label: 'All tasks', icon: ListChecks, hint: 'Alt+2' },
-  { id: 'calendar', label: 'Calendar', icon: CalendarDays, hint: 'Alt+3' }
+  { id: 'calendar', label: 'Calendar', icon: CalendarDays, hint: 'Alt+3' },
+  { id: 'stats', label: 'Stats', icon: BarChart3, hint: 'Alt+4' }
 ]
 
 export function App() {
@@ -54,9 +59,9 @@ export function App() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.altKey && !e.ctrlKey && /^[1-4]$/.test(e.key)) {
+      if (e.altKey && !e.ctrlKey && /^[1-5]$/.test(e.key)) {
         e.preventDefault()
-        const target = (['projects', 'tasks', 'calendar', 'settings'] as Section[])[Number(e.key) - 1]
+        const target = (['projects', 'tasks', 'calendar', 'stats', 'settings'] as Section[])[Number(e.key) - 1]
         go(target)
       }
       if (e.ctrlKey && e.key === ',') {
@@ -93,6 +98,13 @@ export function App() {
         </div>
         <div className="titlebar__title">Lamboorg Calendar</div>
         <div className="titlebar__drag" />
+        <RunningTimer
+          onOpen={(id) => {
+            setFocusTask(id)
+            setScope({ kind: 'all' })
+            setSection('tasks')
+          }}
+        />
         <Tooltip label={syncError ? 'Sync problem — see Settings' : syncing ? 'Syncing…' : 'Sync now'} side="bottom">
           <button
             className={`icon-btn titlebar__sync${syncing ? ' is-spinning' : ''}${syncError ? ' is-error' : ''}`}
@@ -143,10 +155,34 @@ export function App() {
             />
           )}
           {section === 'calendar' && <CalendarView initialDate={calendarDate} onOpenTask={(id) => { setFocusTask(id); setScope({ kind: 'all' }); setSection('tasks') }} />}
+          {section === 'stats' && <StatsView />}
           {section === 'settings' && <SettingsView />}
         </main>
       </div>
       <Overlays />
+    </div>
+  )
+}
+
+/** The task you're working on, always visible in the title bar. */
+function RunningTimer({ onOpen }: { onOpen: (taskId: string) => void }) {
+  const snap = useSnapshot()
+  const now = useNow(1000)
+  const e = runningEntry(snap.timeEntries)
+  if (!e) return null
+  const task = snap.tasks.find((t) => t.uuid === e.taskUuid)
+  return (
+    <div className="titlebar__timer row">
+      <span className="timer-pill" onClick={() => onOpen(e.taskUuid)} title="Working on">
+        <span className="live" />
+        <span className="t">{task?.title ?? 'Task'}</span>
+        {clockDuration(now - e.startUtc)}
+      </span>
+      <Tooltip label="Stop timer" side="bottom">
+        <button className="icon-btn" onClick={() => void call('timer:stop')}>
+          <Pause size={14} />
+        </button>
+      </Tooltip>
     </div>
   )
 }
