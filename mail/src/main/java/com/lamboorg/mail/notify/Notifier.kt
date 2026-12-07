@@ -9,6 +9,9 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.app.Notification
+import android.media.AudioAttributes
+import android.media.RingtoneManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.lamboorg.mail.MainActivity
@@ -26,13 +29,8 @@ class Notifier(private val ctx: Context, private val repo: MailRepository) {
     private val nm = ctx.getSystemService(NotificationManager::class.java)
 
     fun createChannels() {
-        nm.createNotificationChannel(
-            NotificationChannel(CH_MAIL, "New mail", NotificationManager.IMPORTANCE_HIGH).apply {
-                description = "A notification for every new message in your inbox"
-                enableLights(true)
-                enableVibration(true)
-            },
-        )
+        // Old channels from 0.1–0.3 (some phones keep them silent); per-account channels replace them.
+        nm.deleteNotificationChannel(CH_MAIL)
         nm.createNotificationChannel(
             NotificationChannel(CH_STATUS, "Sending & sync", NotificationManager.IMPORTANCE_LOW).apply {
                 description = "Sending progress and sign-in problems"
@@ -40,19 +38,52 @@ class Notifier(private val ctx: Context, private val repo: MailRepository) {
         )
     }
 
-    private fun channelFor(acc: AccountEntity): String {
-        // One channel per account so each can have its own sound in the system settings.
-        val id = "mail_${acc.id}"
+    fun channelId(acc: AccountEntity) = "inbox2_${acc.id}"
+
+    /** One channel per account (own sound per account in Android's settings), set to sound + pop up. */
+    fun ensureChannel(acc: AccountEntity): String {
+        val id = channelId(acc)
+        nm.deleteNotificationChannel("mail_${acc.id}")
         if (nm.getNotificationChannel(id) == null) {
             nm.createNotificationChannelGroup(NotificationChannelGroup("acc_${acc.id}", acc.email))
             nm.createNotificationChannel(
                 NotificationChannel(id, "New mail · ${acc.email}", NotificationManager.IMPORTANCE_HIGH).apply {
                     group = "acc_${acc.id}"
+                    description = "Sound and pop-up for every new message"
+                    setSound(
+                        RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION),
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build(),
+                    )
                     enableVibration(true)
+                    vibrationPattern = longArrayOf(0, 180, 120, 180)
+                    enableLights(true)
+                    lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+                    setShowBadge(true)
                 },
             )
         }
         return id
+    }
+
+    /** Why new-mail notifications might not make sound or pop up (empty = all good). */
+    fun problems(acc: AccountEntity): List<String> {
+        val out = ArrayList<String>()
+        if (!NotificationManagerCompat.from(ctx).areNotificationsEnabled()) { out += "Notifications are off for the app"; return out }
+        if (!acc.notify) out += "Notifications are off for ${acc.email}"
+        val ch = nm.getNotificationChannel(ensureChannel(acc))
+        when {
+            ch == null -> {}
+            ch.importance == NotificationManager.IMPORTANCE_NONE -> out += "${acc.email}: blocked in Android's settings"
+            ch.importance < NotificationManager.IMPORTANCE_DEFAULT -> out += "${acc.email}: set to Silent in Android's settings"
+            ch.importance < NotificationManager.IMPORTANCE_HIGH -> out += "${acc.email}: \"Pop on screen\" is off"
+        }
+        if (nm.currentInterruptionFilter in setOf(NotificationManager.INTERRUPTION_FILTER_PRIORITY, NotificationManager.INTERRUPTION_FILTER_NONE, NotificationManager.INTERRUPTION_FILTER_ALARMS)) {
+            out += "Do Not Disturb is on, so mail arrives silently"
+        }
+        return out
     }
 
     suspend fun show(fresh: Map<AccountEntity, List<MessageEntity>>) {
@@ -60,8 +91,20 @@ class Notifier(private val ctx: Context, private val repo: MailRepository) {
         val previews = repo.prefs.current.notificationPreview
         for ((acc, list) in fresh) {
             if (!acc.notify) continue
-            val channel = channelFor(acc)
+            val channel = ensureChannel(acc)
             val group = "group_${acc.id}"
+            val summary = NotificationCompat.Builder(ctx, channel)
+                .setSmallIcon(R.drawable.ic_notification)
+                .setColor(acc.color)
+                .setContentTitle(acc.email)
+                .setContentText("${list.size} new")
+                .setGroup(group)
+                .setGroupSummary(true)
+                .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
+                .setAutoCancel(true)
+                .setContentIntent(openIntent(acc.id, null))
+                .build()
+            runCatching { NotificationManagerCompat.from(ctx).notify(tag(acc.id), 0, summary) }
             for (m in list.sortedBy { it.time }.takeLast(8)) {
                 val preview = if (previews) runCatching { repo.open(acc, m.id).plain.take(400) }.getOrNull() else null
                 val logo: Bitmap? = runCatching { ctx.graph.images.logoBytes(m.fromAddress, false)?.let { BitmapFactory.decodeByteArray(it, 0, it.size) } }.getOrNull()
@@ -82,6 +125,9 @@ class Notifier(private val ctx: Context, private val repo: MailRepository) {
                     .setPriority(NotificationCompat.PRIORITY_HIGH)
                     .setAutoCancel(true)
                     .setGroup(group)
+                    .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
+                    .setVibrate(longArrayOf(0, 180, 120, 180))
+                    .setDefaults(NotificationCompat.DEFAULT_ALL)
                     .setContentIntent(openIntent(acc.id, m))
                     .addAction(0, "Archive", actionIntent(acc.id, m, ACTION_ARCHIVE))
                     .addAction(0, "Mark read", actionIntent(acc.id, m, ACTION_READ))
@@ -89,17 +135,6 @@ class Notifier(private val ctx: Context, private val repo: MailRepository) {
                     .build()
                 runCatching { NotificationManagerCompat.from(ctx).notify(tag(acc.id), m.id.hashCode(), n) }
             }
-            val summary = NotificationCompat.Builder(ctx, channel)
-                .setSmallIcon(R.drawable.ic_notification)
-                .setColor(acc.color)
-                .setContentTitle(acc.email)
-                .setContentText("${list.size} new")
-                .setGroup(group)
-                .setGroupSummary(true)
-                .setAutoCancel(true)
-                .setContentIntent(openIntent(acc.id, null))
-                .build()
-            runCatching { NotificationManagerCompat.from(ctx).notify(tag(acc.id), 0, summary) }
         }
     }
 

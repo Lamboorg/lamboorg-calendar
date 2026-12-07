@@ -13,6 +13,7 @@ import com.lamboorg.mail.notify.Poller
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 class Graph(val app: Application) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -36,6 +37,7 @@ class MailApp : Application() {
         super.onCreate()
         graph = Graph(this)
         graph.notifier.createChannels()
+        graph.scope.launch { graph.db.accounts().all().forEach { graph.notifier.ensureChannel(it) } }
         Poller.schedule(this)
     }
 }

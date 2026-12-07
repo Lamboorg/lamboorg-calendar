@@ -52,7 +52,7 @@ object Poller {
     suspend fun runOnce(ctx: Context) {
         val g = ctx.graph
         val fresh = g.repo.poll()
-        if (fresh.isNotEmpty() && !g.inForeground) g.notifier.show(fresh)
+        if (fresh.isNotEmpty()) g.notifier.show(fresh)
     }
 }
 

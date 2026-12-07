@@ -122,6 +122,28 @@ fun SettingsScreen(vm: MailViewModel) {
                     )
                     Divider()
                 }
+                var check by remember { mutableStateOf(0) }
+                androidx.lifecycle.compose.LifecycleResumeEffect(Unit) { check++; onPauseOrDispose { } }
+                val problems = remember(check, accounts) { vm.notificationProblems() }
+                if (problems.isEmpty()) {
+                    SettingRow("Notifications make sound and pop up", "All set", leading = { Icon(Icons.Rounded.Notifications, null, tint = c.ok) })
+                } else {
+                    for (p in problems) {
+                        SettingRow(
+                            p,
+                            if (p.startsWith("Do Not Disturb")) "Allow Lamboorg Mail as an exception in Do Not Disturb, or turn it off" else "Tap to fix: turn on sound and Pop on screen",
+                            onClick = {
+                                ctx.startActivity(
+                                    if (p.startsWith("Do Not Disturb")) Intent(AndroidSettings.ACTION_ZEN_MODE_PRIORITY_SETTINGS)
+                                    else Intent(AndroidSettings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(AndroidSettings.EXTRA_APP_PACKAGE, ctx.packageName),
+                                )
+                            },
+                            leading = { Icon(Icons.Rounded.BatteryAlert, null, tint = c.warnFg) },
+                        )
+                        Divider()
+                    }
+                }
+                Divider()
                 SettingRow("Show message preview", "The first lines of the message in the notification") {
                     LSwitch(s.notificationPreview, { v -> vm.updateSettings { it.copy(notificationPreview = v) } })
                 }

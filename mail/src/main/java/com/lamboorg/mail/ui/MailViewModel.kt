@@ -157,7 +157,8 @@ class MailViewModel(app: Application) : AndroidViewModel(app) {
         foregroundLoop?.cancel()
         foregroundLoop = viewModelScope.launch {
             while (isActive) {
-                runCatching { repo.poll() }
+                // New mail found while the app is open still gets a notification (like Gmail).
+                runCatching { Poller.runOnce(getApplication()) }
                 delay(30_000)
             }
         }
@@ -830,6 +831,8 @@ class MailViewModel(app: Application) : AndroidViewModel(app) {
         g.prefs.update(block)
         if (settings.value.pollMinutes != before) Poller.schedule(getApplication())
     }
+
+    fun notificationProblems(): List<String> = accounts.value.flatMap { g.notifier.problems(it) }.distinct()
 
     fun testNotification() = viewModelScope.launch {
         val a = account.value ?: return@launch
