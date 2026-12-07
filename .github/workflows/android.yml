@@ -42,7 +42,7 @@ jobs:
           LAMBOORG_KEYSTORE_PASSWORD: ${{ secrets.LAMBOORG_KEYSTORE_PASSWORD }}
           LAMBOORG_KEY_ALIAS: ${{ secrets.LAMBOORG_KEY_ALIAS }}
           LAMBOORG_KEY_PASSWORD: ${{ secrets.LAMBOORG_KEY_PASSWORD }}
-        run: ./gradlew --no-daemon testDebugUnitTest assembleRelease
+        run: ./gradlew --no-daemon testDebugUnitTest --rerun assembleRelease
 
       - uses: actions/setup-node@v4
         with:

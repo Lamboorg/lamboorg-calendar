@@ -59,8 +59,8 @@ class ReminderScheduler(private val g: AppGraph) {
         for (inst in Instances.expandRange(events, calendars, windowStart, windowEnd, windowStart, windowEnd)) {
             if (inst.event.status == "CANCELLED") continue
             val cal = calendars[inst.event.calendarId] ?: continue
-            val m = meta[inst.event.uid]
-            val minutesList = m?.reminderList()
+            val em = meta[inst.event.uid]
+            val minutesList = em?.reminderList()
                 ?: inst.event.reminders?.split(',')?.mapNotNull { it.trim().toIntOrNull() }
                 ?: (if (inst.allDay) cal.defaultFullDay else cal.defaultPartDay).split(',').mapNotNull { it.trim().toIntOrNull() }
             val startMoment = inst.startMoment(zone)
@@ -80,7 +80,7 @@ class ReminderScheduler(private val g: AppGraph) {
                     text = whenText + if (inst.event.location.isNotBlank()) " · ${inst.event.location}" else "",
                     eventStart = startMoment,
                     dateArg = inst.startDate(zone).toString(),
-                    urgent = m?.urgent == true,
+                    urgent = em?.urgent == true,
                     color = inst.event.color ?: cal.color,
                 )
             }
