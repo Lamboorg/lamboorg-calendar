@@ -12,7 +12,10 @@ export default defineConfig({
   },
   preload: {
     resolve: { alias: { '@shared': shared } },
-    build: { outDir: 'out/preload' }
+    build: {
+      outDir: 'out/preload',
+      rollupOptions: { input: { index: resolve(__dirname, 'src/preload/index.ts'), verify: resolve(__dirname, 'src/preload/verify.ts') } }
+    }
   },
   renderer: {
     root: resolve(__dirname, 'src/renderer'),

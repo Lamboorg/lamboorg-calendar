@@ -1,6 +1,6 @@
 import { cloneElement, ReactElement, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { useSettings } from '../../state/settings'
+import { useSettings } from '../lib/state'
 
 type Side = 'right' | 'bottom'
 
@@ -20,7 +20,7 @@ interface Props {
  * clipped by overflow.
  */
 export function Tooltip({ label, hint, side = 'right', delay, children }: Props) {
-  const { settings } = useSettings()
+  const settings = useSettings()
   const [rect, setRect] = useState<DOMRect | null>(null)
   const timer = useRef<number | undefined>(undefined)
   const wait = delay ?? settings.tooltipDelay

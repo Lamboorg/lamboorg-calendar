@@ -17,7 +17,7 @@ export function LogoMark({ size = 22, className }: { size?: number; className?: 
 export function Wordmark({ className }: { className?: string }) {
   return (
     <span className={`wordmark ${className ?? ''}`}>
-      LAMBOORG<span className="wordmark__thin"> DRIVE</span>
+      LAMBOORG<span className="wordmark__thin"> CALENDAR</span>
     </span>
   )
 }
