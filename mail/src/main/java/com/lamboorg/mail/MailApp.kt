@@ -22,6 +22,7 @@ class Graph(val app: Application) {
     val repo = MailRepository(app, db, prefs, secure)
     val images = Images(app, repo)
     val notifier = Notifier(app, repo)
+    val assistant = com.lamboorg.mail.assistant.Assistant(app, scope)
 
     val inForeground: Boolean
         get() = ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)

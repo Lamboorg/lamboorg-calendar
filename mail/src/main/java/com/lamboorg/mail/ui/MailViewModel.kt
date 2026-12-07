@@ -676,6 +676,50 @@ class MailViewModel(app: Application) : AndroidViewModel(app) {
         push(Screen.Compose)
     }
 
+    // ---- writing assistant --------------------------------------------------------------------------
+
+    val assistantState = g.assistant.state
+    private val _assistText = MutableStateFlow("")
+    val assistText: StateFlow<String> = _assistText.asStateFlow()
+    private val _assistBusy = MutableStateFlow(false)
+    val assistBusy: StateFlow<Boolean> = _assistBusy.asStateFlow()
+    private var assistJob: Job? = null
+
+    fun downloadAssistant() = g.assistant.download()
+    fun cancelAssistantDownload() = g.assistant.cancelDownload()
+    fun deleteAssistant() { g.assistant.delete(); toast("Assistant model deleted") }
+
+    fun assist(task: com.lamboorg.mail.assistant.AssistTask, instruction: String, language: String?) {
+        val d = _draft.value ?: return
+        assistJob?.cancel()
+        val original = d.quoteHtml.takeIf { it.isNotBlank() }?.let { HtmlCleaner.toText(it) }
+        val sender = d.from?.displayName?.ifBlank { null } ?: accounts.value.firstOrNull { it.id == d.accountId }?.name.orEmpty()
+        assistJob = viewModelScope.launch {
+            _assistBusy.value = true
+            _assistText.value = ""
+            try {
+                val out = g.assistant.write(task, d.text, original, instruction, language, sender) { _assistText.value = it }
+                _assistText.value = out
+                if (out.isBlank()) toast("The assistant had nothing to say. Try different words.")
+            } catch (e: Exception) {
+                if (e !is kotlinx.coroutines.CancellationException) toast(e.message ?: "The assistant failed")
+            } finally {
+                _assistBusy.value = false
+            }
+        }
+    }
+
+    fun stopAssist() { g.assistant.stop() }
+
+    fun useAssist(replace: Boolean) {
+        val out = _assistText.value.trim()
+        if (out.isEmpty()) return
+        updateDraft { it.copy(text = if (replace || it.text.isBlank()) out else it.text.trimEnd() + "\n\n" + out) }
+        _assistText.value = ""
+    }
+
+    fun clearAssist() { _assistText.value = "" }
+
     // ---- sign-in ---------------------------------------------------------------------------------------
 
     private val _signIn = MutableStateFlow<SignInState>(SignInState.Idle)

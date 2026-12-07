@@ -34,6 +34,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AttachFile
+import androidx.compose.material.icons.rounded.AutoAwesome
+import com.lamboorg.mail.assistant.AssistTask
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.ExpandLess
@@ -101,6 +103,7 @@ fun ComposeScreen(vm: MailViewModel) {
     var menu by remember { mutableStateOf(false) }
     var scheduleSheet by remember { mutableStateOf(false) }
     var expirySheet by remember { mutableStateOf(false) }
+    var assistSheet by remember { mutableStateOf(false) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> if (uris.isNotEmpty()) vm.addAttachments(uris) }
 
     Column(Modifier.fillMaxSize().background(c.page).imePadding()) {
@@ -113,6 +116,7 @@ fun ComposeScreen(vm: MailViewModel) {
                 when (d.action) { 0, 1 -> "Reply"; 2 -> "Forward"; else -> "New message" },
                 color = c.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f).padding(start = 4.dp),
             )
+            IconBtn(Icons.Rounded.AutoAwesome, "Writing assistant", { assistSheet = true }, tint = c.text)
             IconBtn(Icons.Rounded.AttachFile, "Attach files", { picker.launch(arrayOf("*/*")) }, tint = c.text)
             Box {
                 IconBtn(Icons.Rounded.MoreVert, "More", { menu = true }, tint = c.text)
@@ -234,6 +238,7 @@ fun ComposeScreen(vm: MailViewModel) {
         }
     }
 
+    if (assistSheet) AssistantSheet(vm, isReply = d.quoteHtml.isNotBlank() && d.action in 0..1, hasDraft = d.text.isNotBlank()) { assistSheet = false }
     if (scheduleSheet) {
         ScheduleSheet(onPick = { t -> scheduleSheet = false; vm.updateDraft { it.copy(scheduleAt = t) } }, onDismiss = { scheduleSheet = false })
     }
@@ -455,4 +460,124 @@ private fun ScheduleSheet(onPick: (Long) -> Unit, onDismiss: () -> Unit) {
             }
         }
     }
+}
+
+@Composable
+private fun AssistantSheet(vm: MailViewModel, isReply: Boolean, hasDraft: Boolean, onDismiss: () -> Unit) {
+    val c = L.colors
+    val state by vm.assistantState.collectAsStateWithLifecycle()
+    val text by vm.assistText.collectAsStateWithLifecycle()
+    val busy by vm.assistBusy.collectAsStateWithLifecycle()
+    var instruction by remember { mutableStateOf("") }
+    ModalBottomSheet(onDismissRequest = { vm.stopAssist(); onDismiss() }, containerColor = c.surface) {
+        Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 28.dp).verticalScroll(rememberScrollState())) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(Brush.linearGradient(listOf(Color(0xFF7B5CFF), Color(0xFF2F6FED)))),
+                    contentAlignment = Alignment.Center,
+                ) { Icon(Icons.Rounded.AutoAwesome, null, tint = Color.White, modifier = Modifier.size(20.dp)) }
+                Spacer(Modifier.width(12.dp))
+                Column {
+                    Text("Writing assistant", color = c.text, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                    Text("Runs on your phone. Nothing leaves it.", color = c.text3, fontSize = 12.sp)
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+            when (val st = state) {
+                com.lamboorg.mail.assistant.ModelState.Unsupported -> Text("The assistant needs a 64-bit ARM phone.", color = c.text2)
+                com.lamboorg.mail.assistant.ModelState.Missing, is com.lamboorg.mail.assistant.ModelState.Failed -> {
+                    Text(
+                        "It writes and rewrites in Italian, German, English, Japanese and many more languages. It needs a one-time download of ${com.lamboorg.mail.assistant.Assistant.MODEL_SIZE_LABEL} (Qwen3, an open model). Use Wi-Fi.",
+                        color = c.text2, fontSize = 14.sp, lineHeight = 20.sp,
+                    )
+                    if (st is com.lamboorg.mail.assistant.ModelState.Failed) Text(st.message, color = c.danger, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
+                    Spacer(Modifier.height(14.dp))
+                    com.lamboorg.mail.ui.components.OledButton("Download the assistant", { vm.downloadAssistant() }, modifier = Modifier.fillMaxWidth())
+                }
+                is com.lamboorg.mail.assistant.ModelState.Downloading -> {
+                    val frac = if (st.total > 0) st.done.toFloat() / st.total else 0f
+                    Text("Downloading… ${formatSize(st.done)} of ${formatSize(st.total)}", color = c.text2, fontSize = 14.sp)
+                    androidx.compose.material3.LinearProgressIndicator(
+                        progress = { frac }, color = c.accent, trackColor = c.sunken,
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp).height(6.dp).clip(RoundedCornerShape(3.dp)),
+                    )
+                    Text("You can close this; it keeps going while the app is open.", color = c.text3, fontSize = 12.sp)
+                    com.lamboorg.mail.ui.components.TextAction("Cancel", { vm.cancelAssistantDownload() }, color = c.text2)
+                }
+                com.lamboorg.mail.assistant.ModelState.Ready -> {
+                    BasicTextField(
+                        value = instruction,
+                        onValueChange = { instruction = it },
+                        textStyle = TextStyle(color = c.text, fontSize = 15.sp, fontFamily = Inter),
+                        cursorBrush = SolidColor(c.text),
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.sunken).padding(14.dp).heightIn(min = 44.dp),
+                        decorationBox = { inner ->
+                            if (instruction.isEmpty()) Text(if (isReply) "What should the reply say? (any language)" else "What should it write? (any language)", color = c.text3, fontSize = 15.sp)
+                            inner()
+                        },
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (isReply) AssistChip("Write the reply", primary = true, enabled = !busy) { vm.assist(AssistTask.REPLY, instruction, null) }
+                        if (instruction.isNotBlank()) AssistChip("Write it", primary = !isReply, enabled = !busy) { vm.assist(AssistTask.CUSTOM, instruction, null) }
+                        if (hasDraft) {
+                            AssistChip("Improve", enabled = !busy) { vm.assist(AssistTask.IMPROVE, instruction, null) }
+                            AssistChip("Shorter", enabled = !busy) { vm.assist(AssistTask.SHORTER, instruction, null) }
+                            AssistChip("More formal", enabled = !busy) { vm.assist(AssistTask.FORMAL, instruction, null) }
+                            AssistChip("Friendlier", enabled = !busy) { vm.assist(AssistTask.FRIENDLY, instruction, null) }
+                            AssistChip("Fix spelling", enabled = !busy) { vm.assist(AssistTask.FIX, instruction, null) }
+                        }
+                    }
+                    if (hasDraft) {
+                        Text("Translate to", color = c.text3, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 14.dp, bottom = 6.dp))
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            for ((label, lang) in listOf("English" to "English", "Italiano" to "Italian", "Deutsch" to "German", "日本語" to "Japanese (polite, natural)")) {
+                                AssistChip(label, enabled = !busy) { vm.assist(AssistTask.TRANSLATE, instruction, lang) }
+                            }
+                        }
+                    }
+                    if (busy || text.isNotBlank()) {
+                        Column(
+                            Modifier.padding(top = 16.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp)).border(1.dp, c.borderStrong, RoundedCornerShape(14.dp)).padding(14.dp),
+                        ) {
+                            if (text.isBlank() && busy) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    CircularProgressIndicator(Modifier.size(16.dp), color = c.text2, strokeWidth = 2.dp)
+                                    Spacer(Modifier.width(10.dp))
+                                    Text("Thinking…", color = c.text2, fontSize = 14.sp)
+                                }
+                            } else {
+                                Text(text, color = c.text, fontSize = 15.sp, lineHeight = 22.sp)
+                            }
+                        }
+                        Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (busy) {
+                                com.lamboorg.mail.ui.components.SoftButton("Stop", { vm.stopAssist() })
+                            } else {
+                                com.lamboorg.mail.ui.components.OledButton("Use it", { vm.useAssist(replace = true); onDismiss() })
+                                if (hasDraft) com.lamboorg.mail.ui.components.SoftButton("Add below", { vm.useAssist(replace = false); onDismiss() })
+                                com.lamboorg.mail.ui.components.SoftButton("Discard", { vm.clearAssist() })
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AssistChip(label: String, primary: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
+    val c = L.colors
+    Text(
+        label,
+        color = if (primary) c.onAccent else c.text,
+        fontSize = 13.sp,
+        fontWeight = FontWeight.SemiBold,
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(if (primary) c.accent else c.btnBg)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+    )
 }

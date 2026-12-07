@@ -22,6 +22,15 @@ android {
         vectorDrawables { useSupportLibrary = true }
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
         buildConfigField("String", "GITHUB_REPO", "\"Lamboorg/lamboorg-calendar\"")
+        // The writing assistant (llama.cpp) is built for real phones only.
+        externalNativeBuild { cmake { abiFilters += listOf("arm64-v8a"); arguments += listOf("-DCMAKE_BUILD_TYPE=Release") } }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
     }
 
     signingConfigs {

@@ -183,6 +183,22 @@ fun SettingsScreen(vm: MailViewModel) {
                 }
             }
 
+            SectionTitle("Writing assistant")
+            Card {
+                val st by vm.assistantState.collectAsStateWithLifecycle()
+                when (val m = st) {
+                    com.lamboorg.mail.assistant.ModelState.Ready -> SettingRow(
+                        "Qwen3 1.7B on this phone",
+                        "${com.lamboorg.mail.assistant.Assistant.MODEL_SIZE_LABEL} · offline · tap the sparkle in the composer",
+                    ) { com.lamboorg.mail.ui.components.TextAction("Delete", { vm.deleteAssistant() }, color = c.danger) }
+                    is com.lamboorg.mail.assistant.ModelState.Downloading -> SettingRow("Downloading…", "${(m.done * 100 / m.total.coerceAtLeast(1))}%")
+                    com.lamboorg.mail.assistant.ModelState.Unsupported -> SettingRow("Not available", "Needs a 64-bit ARM phone")
+                    else -> SettingRow("Not downloaded", "${com.lamboorg.mail.assistant.Assistant.MODEL_SIZE_LABEL}, one time. Works offline after that.", onClick = { vm.downloadAssistant() }) {
+                        com.lamboorg.mail.ui.components.TextAction("Download", { vm.downloadAssistant() })
+                    }
+                }
+            }
+
             SectionTitle("Appearance")
             Card {
                 Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
