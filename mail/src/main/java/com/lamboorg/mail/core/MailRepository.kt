@@ -49,6 +49,8 @@ sealed interface MailAction {
 /** Accounts, local cache and everything that talks to the servers. */
 class MailRepository(private val context: Context, val db: MailDb, val prefs: Prefs, val secure: SecureStore) {
     private val protons = ConcurrentHashMap<String, ProtonMail>()
+    private val imaps = ConcurrentHashMap<String, ImapMail>()
+    private val lastImapPoll = ConcurrentHashMap<String, Long>()
     private val pollLock = Mutex()
     private val prefetchGate = Semaphore(3)
     private val _syncing = MutableStateFlow(false)
@@ -74,6 +76,43 @@ class MailRepository(private val context: Context, val db: MailDb, val prefs: Pr
         val store = SessionStore.forAccount(secure, accountId)
         val api = ProtonApi(store)
         ProtonMail(accountId, api, Keyring(api, store), context.cacheDir)
+    }
+
+    fun imap(acc: AccountEntity): ImapMail = imaps.getOrPut(acc.id) {
+        ImapMail(acc, secure.get("imap_password_${acc.id}").orEmpty(), context.cacheDir)
+    }
+
+    fun sender(acc: AccountEntity): MailSender = if (acc.kind == AccountKind.IMAP) {
+        ImapSender(
+            imap(acc), context.cacheDir,
+            sentFolder = { db.folders().all(acc.id).firstOrNull { it.id == SystemFolder.SENT }?.remoteName },
+            parentOf = { id -> db.messages().get(acc.id, id) },
+        )
+    } else ProtonSender(proton(acc.id))
+
+    /** Adds an IMAP/SMTP account after checking that both logins work. */
+    suspend fun addImapAccount(template: AccountEntity, password: String): AccountEntity {
+        val existing = db.accounts().all()
+        val acc = template.copy(
+            id = newAccountId(),
+            kind = AccountKind.IMAP,
+            color = ACCOUNT_COLORS[existing.size % ACCOUNT_COLORS.size],
+            position = existing.size,
+        )
+        val probe = ImapMail(acc, password, context.cacheDir)
+        try {
+            probe.test()
+            probe.testSmtp()
+        } finally {
+            probe.close()
+        }
+        secure.put("imap_password_${acc.id}", password)
+        val state = runCatching { imap(acc).newSince(null).first }.getOrNull()
+        val saved = acc.copy(lastEventId = state)
+        db.accounts().upsert(saved)
+        prefs.update { it.copy(lastAccount = saved.id) }
+        runCatching { syncFolders(saved) }
+        return saved
     }
 
     /** Called after a successful sign-in; [id] is the account the session was stored under. */
@@ -103,6 +142,7 @@ class MailRepository(private val context: Context, val db: MailDb, val prefs: Pr
     suspend fun removeAccount(id: String, signOut: Boolean = true) {
         val acc = db.accounts().get(id)
         if (acc?.kind == AccountKind.PROTON && signOut) runCatching { proton(id).api.signOut() }
+        imaps.remove(id)?.close()
         SessionStore.forAccount(secure, id).set(null)
         secure.put("imap_password_$id", null)
         protons.remove(id)
@@ -117,7 +157,12 @@ class MailRepository(private val context: Context, val db: MailDb, val prefs: Pr
     // ---- syncing ------------------------------------------------------------------------------
 
     suspend fun syncFolders(acc: AccountEntity) {
-        if (acc.kind != AccountKind.PROTON) return
+        if (acc.kind == AccountKind.IMAP) {
+            val list = imap(acc).folders()
+            db.folders().upsertAll(list)
+            db.folders().deleteOthers(acc.id, list.map { it.id })
+            return
+        }
         val pm = proton(acc.id)
         val list = pm.folders()
         val counts = runCatching { pm.counts() }.getOrDefault(emptyMap())
@@ -134,7 +179,10 @@ class MailRepository(private val context: Context, val db: MailDb, val prefs: Pr
 
     /** First page of a folder from the server; keeps local snippets. */
     suspend fun refresh(acc: AccountEntity, folderId: String, page: Int = 0) {
-        if (acc.kind != AccountKind.PROTON) return
+        if (acc.kind == AccountKind.IMAP) {
+            refreshImap(acc, folderId, page)
+            return
+        }
         _syncing.value = true
         try {
             val pm = proton(acc.id)
@@ -148,6 +196,29 @@ class MailRepository(private val context: Context, val db: MailDb, val prefs: Pr
         }
     }
 
+    private suspend fun refreshImap(acc: AccountEntity, folderId: String, page: Int) {
+        val folders = db.folders().all(acc.id).ifEmpty { syncFolders(acc); db.folders().all(acc.id) }
+        val remote = folders.firstOrNull { it.id == folderId }?.remoteName ?: return
+        val list = imap(acc).list(folderId, remote, page)
+        store(acc.id, list)
+        if (page == 0 && list.isNotEmpty()) {
+            // Whatever we had in this window but the server no longer has was moved or deleted elsewhere.
+            val oldest = list.minOf { it.time }
+            val seen = list.map { it.id }.toSet()
+            val gone = db.messages().getAll(acc.id, db.messages().idsIn(acc.id, "%,$folderId,%"))
+                .filter { it.time >= oldest && it.id !in seen && it.imapFolder == remote }
+                .map { it.id }
+            if (gone.isNotEmpty()) {
+                db.messages().delete(acc.id, gone)
+                db.bodies().delete(acc.id, gone)
+            }
+        }
+        if (page == 0) runCatching {
+            val unread = list.count { it.unread }
+            folders.firstOrNull { it.id == folderId }?.let { f -> if (list.size < 50) db.folders().setCounts(acc.id, f.id, unread, list.size) }
+        }
+    }
+
     private suspend fun store(accountId: String, list: List<MessageEntity>) {
         if (list.isEmpty()) return
         val existing = db.messages().getAll(accountId, list.map { it.id }).associateBy { it.id }
@@ -156,14 +227,14 @@ class MailRepository(private val context: Context, val db: MailDb, val prefs: Pr
 
     /** All messages of a conversation (the folder view only has the ones in that folder). */
     suspend fun loadThread(acc: AccountEntity, threadId: String) {
+        if (acc.kind == AccountKind.IMAP) return
         if (acc.kind != AccountKind.PROTON) return
         store(acc.id, proton(acc.id).conversation(threadId))
     }
 
     /** Decrypts the newest messages in the background so the list can show previews. */
     suspend fun prefetch(acc: AccountEntity, folderId: String, limit: Int = 25) = withContext(Dispatchers.IO) {
-        if (acc.kind != AccountKind.PROTON) return@withContext
-        val missing = db.messages().withoutBody(acc.id, "%,$folderId,%", limit)
+        val missing = db.messages().withoutBody(acc.id, "%,$folderId,%", if (acc.kind == AccountKind.IMAP) minOf(limit, 12) else limit)
         coroutineScope {
             missing.map { m ->
                 async { prefetchGate.withPermit { runCatching { open(acc, m.id) } } }
@@ -177,7 +248,10 @@ class MailRepository(private val context: Context, val db: MailDb, val prefs: Pr
         if (!force) {
             db.bodies().get(acc.id, messageId)?.let { return@withContext it.toOpen() }
         }
-        val opened = proton(acc.id).open(messageId)
+        val opened = if (acc.kind == AccountKind.IMAP) {
+            val m = db.messages().get(acc.id, messageId) ?: throw IllegalStateException("Message not found")
+            imap(acc).open(m)
+        } else proton(acc.id).open(messageId)
         db.bodies().upsert(
             BodyEntity(
                 accountId = acc.id,
@@ -229,7 +303,9 @@ class MailRepository(private val context: Context, val db: MailDb, val prefs: Pr
         val customFolders = db.folders().all(acc.id).filter { it.kind == FolderKind.FOLDER }.map { it.id }.toSet()
         val locations = LOCATIONS + customFolders
         // In a folder view, a conversation action only touches its messages in that folder (like Proton).
-        val scoped = if (targets.threadIds.isNotEmpty() && action is MailAction.Read && !action.read) {
+        val scoped = if (acc.kind == AccountKind.IMAP && targets.threadIds.isNotEmpty() && currentFolder != SystemFolder.STARRED) {
+            messages.filter { ",$currentFolder," in it.labels }.ifEmpty { messages }
+        } else if (targets.threadIds.isNotEmpty() && action is MailAction.Read && !action.read) {
             messages.filter { ",$currentFolder," in it.labels }.ifEmpty { messages }
         } else messages
         val updated: List<MessageEntity> = when (action) {
@@ -270,7 +346,10 @@ class MailRepository(private val context: Context, val db: MailDb, val prefs: Pr
     }
 
     private suspend fun remote(acc: AccountEntity, targets: Targets, action: MailAction, currentFolder: String, messages: List<MessageEntity>) {
-        if (acc.kind != AccountKind.PROTON) return
+        if (acc.kind == AccountKind.IMAP) {
+            remoteImap(acc, action, messages)
+            return
+        }
         val pm = proton(acc.id)
         val conv = targets.threadIds.isNotEmpty()
         val ids = if (conv) targets.threadIds else targets.messageIds
@@ -302,8 +381,30 @@ class MailRepository(private val context: Context, val db: MailDb, val prefs: Pr
         }
     }
 
+    private suspend fun remoteImap(acc: AccountEntity, action: MailAction, messages: List<MessageEntity>) {
+        val im = imap(acc)
+        when (action) {
+            is MailAction.Read -> im.setFlag(messages, javax.mail.Flags.Flag.SEEN, action.read)
+            is MailAction.Star -> im.setFlag(messages, javax.mail.Flags.Flag.FLAGGED, action.on)
+            MailAction.DeleteForever -> im.deleteForever(messages)
+            is MailAction.Move -> {
+                val target = db.folders().all(acc.id).firstOrNull { it.id == action.folderId }?.remoteName
+                    ?: if (action.folderId == SystemFolder.ARCHIVE) "Archive" else throw IllegalStateException("This account has no such folder")
+                im.move(messages, target)
+                // IMAP gives moved messages new IDs: drop the old copies, the target folder reloads them.
+                db.messages().delete(acc.id, messages.map { it.id })
+                db.bodies().delete(acc.id, messages.map { it.id })
+                if (db.folders().all(acc.id).none { it.id == action.folderId }) runCatching { syncFolders(acc) }
+            }
+            is MailAction.Label, is MailAction.Snooze -> throw IllegalStateException("Labels and snooze only work with Proton accounts")
+        }
+    }
+
     suspend fun emptyFolder(acc: AccountEntity, folderId: String) {
         if (acc.kind == AccountKind.PROTON) proton(acc.id).emptyFolder(folderId)
+        if (acc.kind == AccountKind.IMAP) {
+            db.folders().all(acc.id).firstOrNull { it.id == folderId }?.remoteName?.let { imap(acc).emptyFolder(it) }
+        }
         val gone = db.messages().idsIn(acc.id, "%,$folderId,%")
         if (gone.isNotEmpty()) {
             db.messages().delete(acc.id, gone)
@@ -355,7 +456,12 @@ class MailRepository(private val context: Context, val db: MailDb, val prefs: Pr
     suspend fun poll(): Map<AccountEntity, List<MessageEntity>> = pollLock.withLock {
         val out = LinkedHashMap<AccountEntity, List<MessageEntity>>()
         for (acc in db.accounts().all()) {
-            if (acc.kind != AccountKind.PROTON || acc.needsLogin) continue
+            if (acc.needsLogin) continue
+            if (acc.kind == AccountKind.IMAP) {
+                val fresh = runCatching { pollImap(acc) }.getOrDefault(emptyList())
+                if (fresh.isNotEmpty()) out[acc] = fresh
+                continue
+            }
             val fresh = runCatching { pollProton(acc) }.getOrElse { e ->
                 if (e is com.lamboorg.mail.proton.AuthRequiredException) db.accounts().upsert(acc.copy(needsLogin = true))
                 emptyList()
@@ -363,6 +469,18 @@ class MailRepository(private val context: Context, val db: MailDb, val prefs: Pr
             if (fresh.isNotEmpty()) out[acc] = fresh
         }
         out
+    }
+
+    private suspend fun pollImap(acc: AccountEntity): List<MessageEntity> {
+        // A login every minute is a lot for IMAP servers; every two is plenty.
+        val now = System.currentTimeMillis()
+        if (now - (lastImapPoll[acc.id] ?: 0) < 110_000) return emptyList()
+        lastImapPoll[acc.id] = now
+        val (state, list) = imap(acc).newSince(acc.lastEventId)
+        db.accounts().setEventId(acc.id, state)
+        if (acc.lastEventId == null) return emptyList()
+        store(acc.id, list)
+        return list.filter { it.unread }
     }
 
     private suspend fun pollProton(acc: AccountEntity): List<MessageEntity> {

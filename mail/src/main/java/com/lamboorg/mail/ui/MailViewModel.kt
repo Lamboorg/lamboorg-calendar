@@ -13,11 +13,12 @@ import com.lamboorg.mail.core.MailAction
 import com.lamboorg.mail.core.MailAddress
 import com.lamboorg.mail.core.MsgFlag
 import com.lamboorg.mail.core.OpenMessage
-import com.lamboorg.mail.core.ProtonSender
+import com.lamboorg.mail.core.MailSender
 import com.lamboorg.mail.core.RecipientSecurity
 import com.lamboorg.mail.core.Targets
 import com.lamboorg.mail.core.parseAddresses
 import com.lamboorg.mail.data.AccountEntity
+import com.lamboorg.mail.data.AccountKind
 import com.lamboorg.mail.data.ContactEntity
 import com.lamboorg.mail.data.FolderEntity
 import com.lamboorg.mail.data.MessageEntity
@@ -400,12 +401,17 @@ class MailViewModel(app: Application) : AndroidViewModel(app) {
     private var savedHash = 0
     private var sendJob: Job? = null
 
-    private fun sender(accountId: String) = ProtonSender(repo.proton(accountId))
+    private fun sender(accountId: String): MailSender = repo.sender(accounts.value.first { it.id == accountId })
+
+    /** Your sending addresses: Proton addresses, or the IMAP account's own address. */
+    private suspend fun ownAddresses(a: AccountEntity): List<OwnAddress> =
+        if (a.kind == AccountKind.IMAP) listOf(OwnAddress("imap", a.email, a.name, a.signature.orEmpty().let { HtmlCleaner.plainToHtml(it).takeIf { _ -> it.isNotBlank() } ?: "" }, true, 0))
+        else runCatching { repo.proton(a.id).keyring.addresses().filter { it.enabled } }.getOrDefault(emptyList())
 
     fun compose(mode: ComposeMode = ComposeMode.NEW, source: MessageEntity? = null, to: List<MailAddress> = emptyList()) {
         val a = (source?.let { s -> accounts.value.firstOrNull { it.id == s.accountId } }) ?: account.value ?: run { push(Screen.AddAccount); return }
         viewModelScope.launch {
-            val addresses = runCatching { repo.proton(a.id).keyring.addresses().filter { it.enabled } }.getOrDefault(emptyList())
+            val addresses = ownAddresses(a)
             _fromOptions.value = addresses
             val own = addresses.map { it.email.lowercase() }.toSet()
             val from = source?.addressId?.let { id -> addresses.firstOrNull { it.id == id } } ?: addresses.firstOrNull()
@@ -464,7 +470,7 @@ class MailViewModel(app: Application) : AndroidViewModel(app) {
     private fun editDraft(m: MessageEntity) {
         val a = accounts.value.firstOrNull { it.id == m.accountId } ?: return
         viewModelScope.launch {
-            val addresses = runCatching { repo.proton(a.id).keyring.addresses().filter { it.enabled } }.getOrDefault(emptyList())
+            val addresses = ownAddresses(a)
             _fromOptions.value = addresses
             val body = runCatching { repo.open(a, m.id, force = true) }.getOrNull()
             val text = body?.let { HtmlCleaner.toText(it.html) }.orEmpty()
@@ -477,8 +483,8 @@ class MailViewModel(app: Application) : AndroidViewModel(app) {
                 bcc = parseAddresses(m.bccList),
                 subject = m.subject,
                 text = text,
-                attachments = body?.attachments.orEmpty().filter { it.keyPackets != null }.map {
-                    DraftAttachment(it.id, it.name, it.size, it.mimeType, it.keyPackets!!)
+                attachments = body?.attachments.orEmpty().filter { it.keyPackets != null && a.kind == AccountKind.PROTON }.map {
+                    DraftAttachment(it.id, it.name, it.size, it.mimeType, keyPackets = it.keyPackets!!)
                 },
             )
             savedHash = _draft.value.hashCode()
@@ -729,6 +735,39 @@ class MailViewModel(app: Application) : AndroidViewModel(app) {
         loginAccountId?.let { SessionStore.forAccount(repo.secure, it).set(null) }
         loginAccountId = null
         _signIn.value = SignInState.Idle
+    }
+
+    // ---- IMAP accounts -----------------------------------------------------------------------------
+
+    private val _imapBusy = MutableStateFlow(false)
+    val imapBusy: StateFlow<Boolean> = _imapBusy.asStateFlow()
+    private val _imapError = MutableStateFlow<String?>(null)
+    val imapError: StateFlow<String?> = _imapError.asStateFlow()
+
+    fun addImap(template: AccountEntity, password: String) {
+        _imapBusy.value = true
+        _imapError.value = null
+        viewModelScope.launch {
+            try {
+                val acc = repo.addImapAccount(template, password)
+                selectAccount(acc.id)
+                _stack.value = listOf(Screen.Mailbox)
+                toast("Added ${acc.email}")
+                Poller.schedule(getApplication())
+                refresh()
+            } catch (e: Exception) {
+                val msg = e.message.orEmpty()
+                _imapError.value = when {
+                    msg.contains("AUTHENTICATIONFAILED", true) || msg.contains("Invalid credentials", true) || msg.contains("535") ->
+                        "The server refused the login. Check the password (Gmail needs an app password)."
+                    msg.contains("UnknownHost", true) || e is java.net.UnknownHostException -> "Can't find that server. Check the host name."
+                    msg.isBlank() -> e.javaClass.simpleName
+                    else -> msg
+                }
+            } finally {
+                _imapBusy.value = false
+            }
+        }
     }
 
     fun removeAccount(a: AccountEntity) = viewModelScope.launch {

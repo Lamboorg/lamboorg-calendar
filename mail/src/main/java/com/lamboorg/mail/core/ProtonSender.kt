@@ -18,8 +18,25 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.RequestBody.Companion.toRequestBody
 
-/** An attachment that is already uploaded to the draft on Proton. */
-data class DraftAttachment(val id: String, val name: String, val size: Long, val mimeType: String, val keyPackets: String)
+/** An attachment of a draft: uploaded to Proton (keyPackets), or kept in a local file for IMAP. */
+data class DraftAttachment(
+    val id: String,
+    val name: String,
+    val size: Long,
+    val mimeType: String,
+    val keyPackets: String = "",
+    val localPath: String? = null,
+)
+
+/** Drafts and sending, per account type. */
+interface MailSender {
+    suspend fun security(address: String): RecipientSecurity
+    suspend fun save(d: DraftState): String
+    suspend fun upload(d: DraftState, draftId: String, name: String, mimeType: String, bytes: ByteArray, inlineCid: String? = null): DraftAttachment
+    suspend fun removeAttachment(attachmentId: String)
+    suspend fun deleteDraft(draftId: String)
+    suspend fun send(d: DraftState, draftId: String): MessageEntity?
+}
 
 data class DraftState(
     val accountId: String,
@@ -58,9 +75,9 @@ data class DraftState(
 data class RecipientSecurity(val address: String, val endToEnd: Boolean, val error: String? = null)
 
 /** Drafts, attachments and sending for Proton, following go-proton-api / Proton's web client. */
-class ProtonSender(private val pm: ProtonMail) {
+class ProtonSender(private val pm: ProtonMail) : MailSender {
 
-    suspend fun security(address: String): RecipientSecurity {
+    override suspend fun security(address: String): RecipientSecurity {
         val k = pm.keyring.publicKeys(address)
         return RecipientSecurity(address, k.internal && k.keys.isNotEmpty(), k.error)
     }
@@ -88,7 +105,7 @@ class ProtonSender(private val pm: ProtonMail) {
     }
 
     /** Creates or updates the draft on Proton; returns its ID. */
-    suspend fun save(d: DraftState): String {
+    override suspend fun save(d: DraftState): String {
         val message = messageJson(d)
         val res = if (d.draftId == null) {
             pm.api.post("/mail/v4/messages", buildJsonObject {
@@ -104,7 +121,7 @@ class ProtonSender(private val pm: ProtonMail) {
         return res.obj("Message")?.str("ID") ?: d.draftId ?: throw IllegalStateException("Proton didn't return the draft")
     }
 
-    suspend fun upload(d: DraftState, draftId: String, name: String, mimeType: String, bytes: ByteArray, inlineCid: String? = null): DraftAttachment {
+    override suspend fun upload(d: DraftState, draftId: String, name: String, mimeType: String, bytes: ByteArray, inlineCid: String?): DraftAttachment {
         val from = d.from ?: throw IllegalStateException("No sender address")
         val r = ring(from)
         val sk = Pgp.newSessionKey()
@@ -124,20 +141,20 @@ class ProtonSender(private val pm: ProtonMail) {
             .build()
         val res = pm.api.postMultipart("/mail/v4/attachments", form)
         val id = res.obj("Attachment")?.str("ID") ?: throw IllegalStateException("Upload failed")
-        return DraftAttachment(id, name, bytes.size.toLong(), mimeType, Base64.encodeToString(keyPackets, Base64.NO_WRAP))
+        return DraftAttachment(id, name, bytes.size.toLong(), mimeType, keyPackets = Base64.encodeToString(keyPackets, Base64.NO_WRAP))
     }
 
-    suspend fun removeAttachment(attachmentId: String) {
+    override suspend fun removeAttachment(attachmentId: String) {
         pm.api.delete("/mail/v4/attachments/$attachmentId")
     }
 
-    suspend fun deleteDraft(draftId: String) = pm.deleteForever(listOf(draftId))
+    override suspend fun deleteDraft(draftId: String) = pm.deleteForever(listOf(draftId))
 
     /**
      * Sends the saved draft. Proton recipients get it end-to-end encrypted (the body key wrapped
      * for their key); everyone else gets it from Proton's servers the normal way.
      */
-    suspend fun send(d: DraftState, draftId: String): MessageEntity? {
+    override suspend fun send(d: DraftState, draftId: String): MessageEntity? {
         val from = d.from ?: throw IllegalStateException("No sender address")
         val r = ring(from)
         val rings = pm.keyring.ringsFor(from.id)
@@ -200,4 +217,37 @@ class ProtonSender(private val pm: ProtonMail) {
     }
 
     private fun b64(b: ByteArray) = Base64.encodeToString(b, Base64.NO_WRAP)
+}
+
+/** IMAP accounts: drafts stay on the phone, sending goes over SMTP. */
+class ImapSender(
+    private val imap: ImapMail,
+    private val cacheDir: java.io.File,
+    private val sentFolder: suspend () -> String?,
+    private val parentOf: suspend (String) -> MessageEntity?,
+) : MailSender {
+    override suspend fun security(address: String) = RecipientSecurity(address, endToEnd = false)
+
+    override suspend fun save(d: DraftState): String = d.draftId ?: "local-${java.util.UUID.randomUUID()}"
+
+    override suspend fun upload(d: DraftState, draftId: String, name: String, mimeType: String, bytes: ByteArray, inlineCid: String?): DraftAttachment {
+        val dir = java.io.File(cacheDir, "outbox/$draftId").apply { mkdirs() }
+        val id = java.util.UUID.randomUUID().toString()
+        val file = java.io.File(dir, id)
+        file.writeBytes(bytes)
+        return DraftAttachment(id, name, bytes.size.toLong(), mimeType, localPath = file.absolutePath)
+    }
+
+    override suspend fun removeAttachment(attachmentId: String) {}
+
+    override suspend fun deleteDraft(draftId: String) {
+        java.io.File(cacheDir, "outbox/$draftId").deleteRecursively()
+    }
+
+    override suspend fun send(d: DraftState, draftId: String): MessageEntity? {
+        val files = d.attachments.mapNotNull { a -> a.localPath?.let { p -> a to java.io.File(p).readBytes() } }
+        imap.send(d, files, sentFolder(), d.parentId?.let { parentOf(it) })
+        deleteDraft(draftId)
+        return null
+    }
 }

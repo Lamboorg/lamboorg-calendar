@@ -94,6 +94,8 @@ fun ComposeScreen(vm: MailViewModel) {
     val fromOptions by vm.fromOptions.collectAsStateWithLifecycle()
     val security by vm.security.collectAsStateWithLifecycle()
     val uploading by vm.uploading.collectAsStateWithLifecycle()
+    val accounts by vm.accounts.collectAsStateWithLifecycle()
+    val isProton = accounts.firstOrNull { it.id == d.accountId }?.kind != com.lamboorg.mail.data.AccountKind.IMAP
     var showCc by remember { mutableStateOf(d.cc.isNotEmpty() || d.bcc.isNotEmpty()) }
     var showQuote by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
@@ -115,8 +117,10 @@ fun ComposeScreen(vm: MailViewModel) {
             Box {
                 IconBtn(Icons.Rounded.MoreVert, "More", { menu = true }, tint = c.text)
                 DropdownMenu(menu, onDismissRequest = { menu = false }, containerColor = c.surface) {
-                    DropdownMenuItem(text = { Text("Schedule send") }, leadingIcon = { Icon(Icons.Rounded.Schedule, null) }, onClick = { menu = false; scheduleSheet = true })
-                    DropdownMenuItem(text = { Text("Self-destruct") }, leadingIcon = { Icon(Icons.Rounded.Timer, null) }, onClick = { menu = false; expirySheet = true })
+                    if (isProton) {
+                        DropdownMenuItem(text = { Text("Schedule send") }, leadingIcon = { Icon(Icons.Rounded.Schedule, null) }, onClick = { menu = false; scheduleSheet = true })
+                        DropdownMenuItem(text = { Text("Self-destruct") }, leadingIcon = { Icon(Icons.Rounded.Timer, null) }, onClick = { menu = false; expirySheet = true })
+                    }
                     DropdownMenuItem(text = { Text("Discard draft", color = c.danger) }, leadingIcon = { Icon(Icons.Rounded.Delete, null, tint = c.danger) }, onClick = { menu = false; vm.discardDraft() })
                 }
             }
