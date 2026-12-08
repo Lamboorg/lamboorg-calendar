@@ -1,2 +1,48 @@
 <?xml version="1.0" encoding="utf-8"?>
-<ContactsAccountType xmlns:android="http://schemas.android.com/apk/res/android" />
+<!--
+  Tells the phone's Contacts app which fields Lamboorg contacts have. Without an EditSchema the
+  Contacts app treats the account as read-only: you can't pick it when saving a new contact, and
+  edits land in a separate phone-only copy that never reaches Proton.
+  Rules (AOSP Contacts ExternalAccountType/BaseAccountType): name needs every supports* flag set
+  and maxOccurs="1"; photo, organization and note need maxOccurs="1"; kinds with types need at
+  least one Type; kinds without types (name, photo, organization, note, website) can't have any.
+-->
+<ContactsAccountType xmlns:android="http://schemas.android.com/apk/res/android">
+    <EditSchema>
+        <DataKind kind="name"
+            maxOccurs="1"
+            supportsDisplayName="true"
+            supportsPrefix="true"
+            supportsMiddleName="true"
+            supportsSuffix="true"
+            supportsPhoneticFamilyName="true"
+            supportsPhoneticMiddleName="true"
+            supportsPhoneticGivenName="true" />
+        <DataKind kind="photo" maxOccurs="1" />
+        <DataKind kind="phone">
+            <Type type="mobile" />
+            <Type type="home" />
+            <Type type="work" />
+            <Type type="fax_work" />
+            <Type type="fax_home" />
+            <Type type="other" />
+        </DataKind>
+        <DataKind kind="email">
+            <Type type="home" />
+            <Type type="work" />
+            <Type type="other" />
+        </DataKind>
+        <DataKind kind="postal" needsStructured="true">
+            <Type type="home" />
+            <Type type="work" />
+            <Type type="other" />
+        </DataKind>
+        <DataKind kind="organization" maxOccurs="1" />
+        <DataKind kind="website" />
+        <DataKind kind="event" dateWithTime="false">
+            <Type type="birthday" maxOccurs="1" yearOptional="true" />
+            <Type type="anniversary" yearOptional="true" />
+        </DataKind>
+        <DataKind kind="note" maxOccurs="1" />
+    </EditSchema>
+</ContactsAccountType>

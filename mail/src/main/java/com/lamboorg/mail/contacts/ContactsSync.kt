@@ -71,8 +71,30 @@ class ContactsSync(
         return out
     }
 
+    /**
+     * Marks this account's contacts as visible. Without a settings row, apps that only list
+     * "visible" contacts (custom filters, some dialers and pickers) hide them.
+     */
+    private fun ensureVisible() = runCatching {
+        val uri = ContactsContract.Settings.CONTENT_URI.buildUpon()
+            .appendQueryParameter(ContactsContract.CALLER_IS_SYNCADAPTER, "true").build()
+        val sel = "${ContactsContract.Settings.ACCOUNT_NAME} = ? AND ${ContactsContract.Settings.ACCOUNT_TYPE} = ?"
+        val args = arrayOf(account.name, account.type)
+        val visible = ContentValues().apply { put(ContactsContract.Settings.UNGROUPED_VISIBLE, 1) }
+        val exists = provider.query(uri, arrayOf(ContactsContract.Settings.UNGROUPED_VISIBLE), sel, args, null)?.use { it.moveToFirst() } ?: false
+        if (exists) {
+            provider.update(uri, visible, sel, args)
+        } else {
+            provider.insert(uri, visible.apply {
+                put(ContactsContract.Settings.ACCOUNT_NAME, account.name)
+                put(ContactsContract.Settings.ACCOUNT_TYPE, account.type)
+            })
+        }
+    }
+
     suspend fun run(): Result {
         val r = Result()
+        ensureVisible()
         val userRing = keyring.userKeys().first()
         val userRings = keyring.userKeys()
 
